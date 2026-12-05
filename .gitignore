@@ -1,0 +1,27 @@
+# Секреты — НИКОГДА не коммитить
+keystore/
+keystore.properties
+*.jks
+*.keystore
+local.properties
+
+# Сборка
+build/
+app/build/
+.gradle/
+captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# IDE
+.idea/
+*.iml
+.kotlin/
+
+# OS
+.DS_Store
+
+# Прочее
+*.log

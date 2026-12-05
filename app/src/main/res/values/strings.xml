@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BradOS</string>
+    <string name="all_apps">Все приложения</string>
+    <string name="search_hint">Поиск…</string>
+</resources>
