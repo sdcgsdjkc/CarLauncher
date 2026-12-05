@@ -1342,19 +1342,20 @@ private fun AboutSection(isDark: Boolean) {
         val version = remember { try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (_: Exception) { "?" } }
         Text("Версия $version", fontSize = 14.sp, color = subCol)
         Spacer(Modifier.height(4.dp))
-        Text("Лаунчер для магнитолы Renault Sandero", fontSize = 13.sp, color = subCol)
+        Text("Лаунчер для Android-магнитолы", fontSize = 13.sp, color = subCol)
     }
+    val dm = LocalContext.current.resources.displayMetrics
 
     Spacer(Modifier.height(16.dp))
     // Характеристики — тоже скруглённой карточкой, как всё остальное
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))) {
-        InfoRow("Устройство", "Unisoc UIS8581A / sc9863a", isDark)
+        InfoRow("Устройство", android.os.Build.MODEL ?: "—", isDark)
         Box(Modifier.fillMaxWidth().height(1.dp).background(divColor))
-        InfoRow("Разрешение", "1280 × 720", isDark)
+        InfoRow("Платформа", (android.os.Build.BOARD ?: android.os.Build.HARDWARE ?: "—"), isDark)
         Box(Modifier.fillMaxWidth().height(1.dp).background(divColor))
-        InfoRow("Android", "10 (API 29)", isDark)
+        InfoRow("Разрешение", "${dm.widthPixels} × ${dm.heightPixels}", isDark)
         Box(Modifier.fillMaxWidth().height(1.dp).background(divColor))
-        InfoRow("GPU", "PowerVR GE8322", isDark)
+        InfoRow("Android", "${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})", isDark)
     }
 }
 
