@@ -1450,12 +1450,6 @@ private fun StarlineWidget(
                         textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.Center))
                     else -> {
                         val t = state.cabinTempC
-                        val status = when {
-                            t == null -> ""
-                            t <= 14 -> "Прохладно"
-                            t >= 27 -> "Жарко"
-                            else -> "Комфортно"
-                        }
                         val compact = shape == WidgetShape.SQUARE
                         val isWide = shape == WidgetShape.WIDE || shape == WidgetShape.LARGE
                         // Крупная иконка кресла (нейтральная) — заполняет виджет и тематична
@@ -1463,14 +1457,10 @@ private fun StarlineWidget(
                             Icon(Icons.Rounded.AirlineSeatReclineNormal, null, tint = textSub.copy(alpha = 0.18f),
                                 modifier = Modifier.align(Alignment.CenterEnd).size(min(w, h) * (if (isWide) 0.72f else 0.5f)))
                         }
-                        Column(Modifier.align(Alignment.CenterStart), verticalArrangement = Arrangement.Center) {
-                            val tSz = (if (isWide) h.value * 0.46f else minOf(w.value, h.value) * 0.44f).coerceIn(30f, 68f)
-                            Text(t?.let { "$it°" } ?: "—", fontSize = tSz.sp, fontWeight = FontWeight.Light,
-                                color = textCol, letterSpacing = (-2).sp, lineHeight = tSz.sp)
-                            if (!compact && status.isNotEmpty()) {
-                                Text(status, fontSize = if (isWide) 16.sp else 14.sp, fontWeight = FontWeight.Medium, color = textSub)
-                            }
-                        }
+                        val tSz = (if (isWide) h.value * 0.46f else minOf(w.value, h.value) * 0.44f).coerceIn(30f, 68f)
+                        Text(t?.let { "$it°" } ?: "—", fontSize = tSz.sp, fontWeight = FontWeight.Light,
+                            color = textCol, letterSpacing = (-2).sp, lineHeight = tSz.sp,
+                            modifier = Modifier.align(Alignment.CenterStart))
                     }
                 }
             }
