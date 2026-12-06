@@ -1451,13 +1451,15 @@ private fun StarlineWidget(
                     Text(state.error ?: "Нет данных", fontSize = 13.sp, color = textSub, textAlign = TextAlign.Center)
                 }
                 else -> {
-                    val isWide = shape == WidgetShape.WIDE || shape == WidgetShape.LARGE
+                    // Строкой — только для широкого-короткого (2×1). Для 2×2, 1×2, 1×1 — вертикально.
+                    val horizontal = shape == WidgetShape.WIDE
+                    val big = shape == WidgetShape.TALL || shape == WidgetShape.LARGE
                     val items = listOf(
                         Triple(Icons.Rounded.Thermostat, "Двигатель", state.engineTempC?.let { "$it°" } ?: "—"),
                         Triple(Icons.Rounded.Weekend, "Салон", state.cabinTempC?.let { "$it°" } ?: "—"),
                         Triple(Icons.Rounded.BatteryChargingFull, "АКБ", state.voltage?.let { String.format("%.1f В", it) } ?: "—")
                     )
-                    if (isWide) {
+                    if (horizontal) {
                         Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically) {
                             items.forEachIndexed { i, it ->
                                 if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight(0.5f).background(divCol))
@@ -1466,7 +1468,10 @@ private fun StarlineWidget(
                         }
                     } else {
                         Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.SpaceEvenly) {
-                            items.forEach { SlBlock(it.first, it.second, it.third, isDark, Modifier.fillMaxWidth(), big = shape == WidgetShape.TALL) }
+                            items.forEachIndexed { i, it ->
+                                if (i > 0 && big) Box(Modifier.fillMaxWidth().height(1.dp).background(divCol))
+                                SlBlock(it.first, it.second, it.third, isDark, Modifier.fillMaxWidth(), big = big)
+                            }
                         }
                     }
                 }

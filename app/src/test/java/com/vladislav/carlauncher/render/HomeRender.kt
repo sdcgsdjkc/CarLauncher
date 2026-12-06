@@ -117,6 +117,8 @@ class HomeRender {
     @Test fun apps_full() = render("apps_full_4x2", listOf(HomeWidgetConfig(WidgetType.APPS, 4, 2)), true)
     @Test fun starline_wide() = render("starline_wide", listOf(HomeWidgetConfig(WidgetType.STARLINE, 2, 1), HomeWidgetConfig(WidgetType.SPEED, 1, 1), HomeWidgetConfig(WidgetType.APPS, 1, 2)), true,
         starline = com.vladislav.carlauncher.data.StarlineState(engineTempC = 59, cabinTempC = 23, voltage = 12.9f, ok = true))
+    @Test fun starline_small() = render("starline_small", listOf(HomeWidgetConfig(WidgetType.STARLINE, 1, 1), HomeWidgetConfig(WidgetType.SPEED, 1, 1), HomeWidgetConfig(WidgetType.CLOCK, 2, 1), HomeWidgetConfig(WidgetType.APPS, 1, 2), HomeWidgetConfig(WidgetType.WEATHER, 1, 1)), true, starline = com.vladislav.carlauncher.data.StarlineState(engineTempC = 59, cabinTempC = 23, voltage = 12.9f, ok = true))
+    @Test fun starline_large() = render("starline_large", listOf(HomeWidgetConfig(WidgetType.STARLINE, 2, 2), HomeWidgetConfig(WidgetType.APPS, 1, 2), HomeWidgetConfig(WidgetType.SPEED, 1, 2)), true, starline = com.vladislav.carlauncher.data.StarlineState(engineTempC = 59, cabinTempC = 23, voltage = 12.9f, ok = true))
     @Test fun starline_tall() = render("starline_tall", listOf(HomeWidgetConfig(WidgetType.STARLINE, 1, 2), HomeWidgetConfig(WidgetType.MEDIA, 2, 2), HomeWidgetConfig(WidgetType.CLOCK, 1, 2)), true,
         starline = com.vladislav.carlauncher.data.StarlineState(engineTempC = 59, cabinTempC = 23, voltage = 12.9f, ok = true))
     @Test fun apps_big() = render("apps_big_2x2", listOf(HomeWidgetConfig(WidgetType.APPS, 2, 2), HomeWidgetConfig(WidgetType.APPS, 2, 1), HomeWidgetConfig(WidgetType.APPS, 1, 1)), true)
