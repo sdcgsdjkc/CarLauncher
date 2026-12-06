@@ -114,6 +114,12 @@ fun FullscreenPlayerScreen(
             Text("Сейчас играет", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = textSub)
         }
 
+        // Текущее время в углу — чтобы не дёргать шторку
+        var nowStr by remember { mutableStateOf(fsClock()) }
+        LaunchedEffect(Unit) { while (true) { nowStr = fsClock(); kotlinx.coroutines.delay(10_000) } }
+        Text(nowStr, modifier = Modifier.align(Alignment.TopEnd).padding(end = 34.dp, top = 26.dp),
+            fontSize = 46.sp, fontWeight = FontWeight.Normal, color = textCol, letterSpacing = (-1.5).sp)
+
         // Main content: landscape layout — artwork left, controls right
         Row(
             modifier = Modifier
@@ -271,4 +277,9 @@ private fun formatTime(ms: Long): String {
 @Composable
 private fun PositionText(positionMs: () -> Long, color: Color) {
     Text(formatTime(positionMs()), fontSize = 14.sp, color = color)
+}
+
+private fun fsClock(): String {
+    val c = java.util.Calendar.getInstance()
+    return "%02d:%02d".format(c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE))
 }
