@@ -16,6 +16,16 @@ android {
         targetSdk = 34
         versionCode = 2
         versionName = "2.0"
+
+        // Секреты StarLine — из local.properties (в .gitignore, на GitHub не попадают)
+        val lp = Properties().apply {
+            val f = rootProject.file("local.properties"); if (f.exists()) f.inputStream().use { load(it) }
+        }
+        fun sl(k: String) = "\"${lp.getProperty(k, "")}\""
+        buildConfigField("String", "STARLINE_APP_ID", sl("starline.appId"))
+        buildConfigField("String", "STARLINE_SECRET", sl("starline.secret"))
+        buildConfigField("String", "STARLINE_LOGIN", sl("starline.login"))
+        buildConfigField("String", "STARLINE_PASS", sl("starline.pass"))
     }
 
     signingConfigs {
@@ -63,6 +73,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     // Рендер экранов в PNG на компьютере (Robolectric + Roborazzi) — только тесты, в APK не попадает

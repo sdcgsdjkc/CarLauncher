@@ -59,6 +59,8 @@ import com.vladislav.carlauncher.data.BleThermometer
 import com.vladislav.carlauncher.data.BleThermometerManager
 import com.vladislav.carlauncher.data.DebugLog
 import com.vladislav.carlauncher.data.FytMcuBridge
+import com.vladislav.carlauncher.data.StarlineRepository
+import com.vladislav.carlauncher.data.StarlineState
 import com.vladislav.carlauncher.data.FytMediaBridge
 import com.vladislav.carlauncher.data.HomeWidgetConfig
 import com.vladislav.carlauncher.data.Obd2Data
@@ -848,6 +850,31 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _weatherFx = MutableStateFlow(prefs.getBoolean("weather_fx", false))
     val weatherFx: StateFlow<Boolean> = _weatherFx.asStateFlow()
     fun setWeatherFx(on: Boolean) { _weatherFx.value = on; prefs.edit().putBoolean("weather_fx", on).apply() }
+
+    // ── StarLine (двигатель/салон/вольтаж через облако StarLine). Данные зашиты через BuildConfig/local.properties. ──
+    private val starlineRepo = StarlineRepository()
+    private val _starline = MutableStateFlow<StarlineState?>(null)
+    val starline: StateFlow<StarlineState?> = _starline.asStateFlow()
+    private var starlineJob: Job? = null
+    private fun starlineConfigured(): Boolean =
+        com.vladislav.carlauncher.BuildConfig.STARLINE_APP_ID.isNotBlank() &&
+        com.vladislav.carlauncher.BuildConfig.STARLINE_LOGIN.isNotBlank() &&
+        com.vladislav.carlauncher.BuildConfig.STARLINE_PASS.isNotBlank()
+
+    private fun startStarlinePolling() {
+        starlineJob?.cancel()
+        if (!starlineConfigured()) { _starline.value = null; return }
+        starlineJob = viewModelScope.launch {
+            while (true) {
+                _starline.value = starlineRepo.fetch(
+                    com.vladislav.carlauncher.BuildConfig.STARLINE_APP_ID,
+                    com.vladislav.carlauncher.BuildConfig.STARLINE_SECRET,
+                    com.vladislav.carlauncher.BuildConfig.STARLINE_LOGIN,
+                    com.vladislav.carlauncher.BuildConfig.STARLINE_PASS)
+                delay(5 * 60_000L)   // StarLine обновляется медленно; раз в 5 минут достаточно
+            }
+        }
+    }
 
 
     // ── Подсветка кнопок (RGB через MCU: модуль 0, код 123) ──
@@ -2316,6 +2343,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
         mcuBridge.bind()
         viewModelScope.launch { delay(4000L); applyButtonLightOnBoot() }
+        startStarlinePolling()
         startMediaPolling()
         if (_obdAutoConnect.value) {
             viewModelScope.launch {

@@ -362,6 +362,7 @@ private fun LauncherRoot(viewModel: HomeViewModel, isDark: Boolean) {
                                 obdState       = obdState,
                                 obdData        = { obdDataState.value },
                                 thermometers   = thermometers,
+                                starline       = viewModel.starline.collectAsState().value,
                                 allApps        = allApps,
                                 onAppClick     = { pkg -> viewModel.launchApp(pkg) },
                                 onOpenDrawer   = { showDrawer = true },

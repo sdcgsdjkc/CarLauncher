@@ -313,6 +313,7 @@ fun HomeScreen(
     obdState: Obd2State,
     obdData: () -> Obd2Data,
     thermometers: List<BleThermometer>,
+    starline: com.vladislav.carlauncher.data.StarlineState? = null,
     allApps: List<AppInfo>,
     onAppClick: (String) -> Unit,
     onOpenDrawer: () -> Unit,
@@ -445,6 +446,7 @@ fun HomeScreen(
                                 WidgetType.SYSTEM  -> SystemWidget(batteryLevel, batteryTemp, ramUsedMb, ramTotalMb, cpuTemp, isDark, shape, wMod)
                                 WidgetType.OBD     -> ObdWidget(obdState, obdData, isDark, shape, wMod)
                                 WidgetType.THERMOMETER -> ThermometerWidget(thermometers, isDark, shape, wMod)
+                                WidgetType.STARLINE -> StarlineWidget(starline, isDark, shape, wMod)
                             }
 
                             // Edit mode: intercept all internal touches
@@ -1430,6 +1432,63 @@ private fun ObdVal(value: String, label: String, isDark: Boolean, valueColor: Co
 }
 
 // ── Thermometer widget ──────────────────────────────────────────────────
+@Composable
+private fun StarlineWidget(
+    state: com.vladislav.carlauncher.data.StarlineState?, isDark: Boolean, shape: WidgetShape, modifier: Modifier
+) {
+    val textSub = if (isDark) Gray60 else LightTextSub
+    val divCol = if (isDark) Color(0xFF23264A) else Color(0xFFE2E2EA)
+    WidgetPanel(modifier, isDark) { _, _ ->
+        Column(Modifier.fillMaxSize()) {
+            WidgetHeader(Icons.Rounded.Shield, "StarLine", isDark, trailing = {
+                if (state?.ok == true) Chip("онлайн", Accent)
+            })
+            when {
+                state == null -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Text("Настройте StarLine\nв настройках", fontSize = 13.sp, color = textSub, textAlign = TextAlign.Center)
+                }
+                !state.ok -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    Text(state.error ?: "Нет данных", fontSize = 13.sp, color = textSub, textAlign = TextAlign.Center)
+                }
+                else -> {
+                    val isWide = shape == WidgetShape.WIDE || shape == WidgetShape.LARGE
+                    val items = listOf(
+                        Triple(Icons.Rounded.Thermostat, "Двигатель", state.engineTempC?.let { "$it°" } ?: "—"),
+                        Triple(Icons.Rounded.Weekend, "Салон", state.cabinTempC?.let { "$it°" } ?: "—"),
+                        Triple(Icons.Rounded.BatteryChargingFull, "АКБ", state.voltage?.let { String.format("%.1f В", it) } ?: "—")
+                    )
+                    if (isWide) {
+                        Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            items.forEachIndexed { i, it ->
+                                if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight(0.5f).background(divCol))
+                                SlBlock(it.first, it.second, it.third, isDark, Modifier.weight(1f), big = true)
+                            }
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.SpaceEvenly) {
+                            items.forEach { SlBlock(it.first, it.second, it.third, isDark, Modifier.fillMaxWidth(), big = shape == WidgetShape.TALL) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlBlock(icon: ImageVector, label: String, value: String, isDark: Boolean, modifier: Modifier, big: Boolean) {
+    val textCol = if (isDark) White else LightText
+    val textSub = if (isDark) Gray60 else LightTextSub
+    Column(modifier.padding(vertical = 4.dp, horizontal = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = Accent, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(label, fontSize = 12.sp, color = textSub, maxLines = 1)
+        }
+        Text(value, fontSize = if (big) 30.sp else 22.sp, fontWeight = FontWeight.Light, color = textCol, letterSpacing = (-1).sp)
+    }
+}
+
 @Composable
 private fun ThermometerWidget(
     thermometers: List<BleThermometer>, isDark: Boolean, shape: WidgetShape, modifier: Modifier
