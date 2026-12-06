@@ -7,12 +7,8 @@ import android.graphics.drawable.Drawable
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -43,7 +39,6 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.drawText
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -451,7 +446,6 @@ fun HomeScreen(
                                 WidgetType.OBD     -> ObdWidget(obdState, obdData, isDark, shape, wMod)
                                 WidgetType.THERMOMETER -> ThermometerWidget(thermometers, isDark, shape, wMod)
                                 WidgetType.STARLINE -> StarlineWidget(starline, isDark, shape, wMod)
-                                WidgetType.CAR -> CarStatusWidget(starline, isDark, shape, wMod)
                             }
 
                             // Edit mode: intercept all internal touches
@@ -1469,72 +1463,6 @@ private fun StarlineWidget(
             }
         }
     }
-}
-
-@Composable
-private fun CarStatusWidget(
-    state: com.vladislav.carlauncher.data.StarlineState?, isDark: Boolean, shape: WidgetShape, modifier: Modifier
-) {
-    val textSub = if (isDark) Gray60 else LightTextSub
-    val open = state?.ok == true && state.doorsOpen
-    val p by animateFloatAsState(if (open) 1f else 0f, tween(600), label = "doors")
-    WidgetPanel(modifier, isDark) { _, _ ->
-        Column(Modifier.fillMaxSize()) {
-            WidgetHeader(Icons.Rounded.DirectionsCar, "Машина", isDark, trailing = {
-                when {
-                    state?.ok != true -> {}
-                    state.doorsOpen -> Chip("Открыто", Color(0xFFFF9F0A))
-                    else -> Chip("Закрыто", Accent)
-                }
-            })
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                if (state?.ok != true) {
-                    Text(state?.error ?: "Настройте StarLine", fontSize = 13.sp, color = textSub, textAlign = TextAlign.Center)
-                } else {
-                    Canvas(Modifier.fillMaxSize()) { drawCar(p, isDark) }
-                }
-            }
-        }
-    }
-}
-
-/** Вид сверху: корпус + 4 двери (качаются при открытии) + багажник. Сандеро 1 — концевик один на все. */
-private fun DrawScope.drawCar(p: Float, isDark: Boolean) {
-    val bodyCol = if (isDark) Color(0xFF2B2F52) else Color(0xFFC6CADA)
-    val glass = if (isDark) Color(0xFF1B2040) else Color(0xFFDCE0ED)
-    val stroke = if (isDark) Color(0xFF3A3E6B) else Color(0xFFAEB4CC)
-    val openCol = Color(0xFFFF9F0A)
-    // Оставляем поля: двери уезжают вбок, багажник — вниз
-    val carH = minOf(size.height * 0.78f, size.width * 1.35f)
-    val carW = carH * 0.46f
-    val cx = size.width / 2; val cy = size.height / 2 - carH * 0.04f
-    val left = cx - carW / 2; val right = cx + carW / 2; val top = cy - carH / 2; val bottom = cy + carH / 2
-    val r = carW * 0.26f
-    // корпус + стёкла
-    drawRoundRect(bodyCol, Offset(left, top), Size(carW, carH), CornerRadius(r))
-    drawRoundRect(glass, Offset(left + carW * 0.15f, top + carH * 0.10f), Size(carW * 0.70f, carH * 0.14f), CornerRadius(r * 0.5f)) // лобовое
-    drawRoundRect(glass, Offset(left + carW * 0.15f, top + carH * 0.33f), Size(carW * 0.70f, carH * 0.34f), CornerRadius(r * 0.4f)) // крыша
-    drawRoundRect(bodyCol, Offset(left + carW * 0.10f, top + carH * 0.38f), Size(carW * 0.80f, carH * 0.24f), CornerRadius(r * 0.3f)) // сиденья/центр
-    drawRoundRect(stroke, Offset(left, top), Size(carW, carH), CornerRadius(r), style = Stroke(1.5f * density))
-    // багажник сзади (при открытии съезжает назад и подсвечивается)
-    val tW = carW * 0.68f; val tH = carH * 0.11f
-    val tOff = p * carH * 0.14f
-    drawRoundRect(androidx.compose.ui.graphics.lerp(bodyCol, openCol, p),
-        Offset(cx - tW / 2, bottom - tH + tOff), Size(tW, tH), CornerRadius(r * 0.4f))
-    drawRoundRect(stroke, Offset(cx - tW / 2, bottom - tH + tOff), Size(tW, tH), CornerRadius(r * 0.4f), style = Stroke(1f * density))
-    // двери: 2 слева, 2 справа — качаются наружу
-    val dThk = carW * 0.14f; val dLen = carH * 0.19f; val ang = p * 74f
-    val doorCol = androidx.compose.ui.graphics.lerp(bodyCol, openCol, p)
-    fun door(hx: Float, hy: Float, toLeft: Boolean) {
-        rotate(if (toLeft) -ang else ang, Offset(hx, hy)) {
-            val rx = if (toLeft) hx - dThk else hx
-            drawRoundRect(doorCol, Offset(rx, hy), Size(dThk, dLen), CornerRadius(dThk * 0.35f))
-            drawRoundRect(stroke, Offset(rx, hy), Size(dThk, dLen), CornerRadius(dThk * 0.35f), style = Stroke(1f * density))
-        }
-    }
-    val yFront = top + carH * 0.33f; val yRear = top + carH * 0.53f
-    door(left, yFront, true); door(left, yRear, true)
-    door(right, yFront, false); door(right, yRear, false)
 }
 
 @Composable
