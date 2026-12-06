@@ -1442,22 +1442,41 @@ private fun StarlineWidget(
             WidgetHeader(Icons.Rounded.Weekend, "Салон", isDark, trailing = {
                 if (state?.ok == true) Chip("StarLine", Accent)
             })
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.CenterStart) {
+            Box(Modifier.fillMaxWidth().weight(1f)) {
                 when {
-                    state == null -> Text("Настройте StarLine\nв настройках", fontSize = 13.sp, color = textSub, textAlign = TextAlign.Center)
-                    !state.ok -> Text(state.error ?: "Нет данных", fontSize = 13.sp, color = textSub, textAlign = TextAlign.Center)
+                    state == null -> Text("Настройте StarLine\nв настройках", fontSize = 13.sp, color = textSub,
+                        textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.Center))
+                    !state.ok -> Text(state.error ?: "Нет данных", fontSize = 13.sp, color = textSub,
+                        textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.Center))
                     else -> {
                         val t = state.cabinTempC
                         val col = when {
                             t == null -> textCol
-                            t >= 30 -> Color(0xFFFF9F0A)
-                            t <= 5 -> Color(0xFF64D2FF)
-                            else -> textCol
+                            t >= 28 -> Color(0xFFFF8A3D)
+                            t <= 12 -> Color(0xFF64D2FF)
+                            else -> Color(0xFF34D399)
                         }
+                        val status = when {
+                            t == null -> ""
+                            t <= 14 -> "Прохладно"
+                            t >= 27 -> "Жарко"
+                            else -> "Комфортно"
+                        }
+                        val compact = shape == WidgetShape.SQUARE
                         val isWide = shape == WidgetShape.WIDE || shape == WidgetShape.LARGE
-                        val tSz = (if (isWide) h.value * 0.5f else minOf(w.value, h.value) * 0.46f).coerceIn(30f, 72f)
-                        Text(t?.let { "$it°" } ?: "—", fontSize = tSz.sp, fontWeight = FontWeight.Light,
-                            color = col, letterSpacing = (-2).sp, lineHeight = tSz.sp)
+                        // Большая иконка кресла с подсветкой по теплу — заполняет виджет и тематична
+                        if (!compact) {
+                            Icon(Icons.Rounded.AirlineSeatReclineNormal, null, tint = col.copy(alpha = 0.16f),
+                                modifier = Modifier.align(Alignment.CenterEnd).size(min(w, h) * (if (isWide) 0.72f else 0.5f)))
+                        }
+                        Column(Modifier.align(Alignment.CenterStart), verticalArrangement = Arrangement.Center) {
+                            val tSz = (if (isWide) h.value * 0.46f else minOf(w.value, h.value) * 0.44f).coerceIn(30f, 68f)
+                            Text(t?.let { "$it°" } ?: "—", fontSize = tSz.sp, fontWeight = FontWeight.Light,
+                                color = col, letterSpacing = (-2).sp, lineHeight = tSz.sp)
+                            if (!compact && status.isNotEmpty()) {
+                                Text(status, fontSize = if (isWide) 16.sp else 14.sp, fontWeight = FontWeight.Medium, color = textSub)
+                            }
+                        }
                     }
                 }
             }
