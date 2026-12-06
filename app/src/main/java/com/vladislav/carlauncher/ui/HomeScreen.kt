@@ -1450,12 +1450,6 @@ private fun StarlineWidget(
                         textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.Center))
                     else -> {
                         val t = state.cabinTempC
-                        val col = when {
-                            t == null -> textCol
-                            t >= 28 -> Color(0xFFFF8A3D)
-                            t <= 12 -> Color(0xFF64D2FF)
-                            else -> Color(0xFF34D399)
-                        }
                         val status = when {
                             t == null -> ""
                             t <= 14 -> "Прохладно"
@@ -1464,15 +1458,15 @@ private fun StarlineWidget(
                         }
                         val compact = shape == WidgetShape.SQUARE
                         val isWide = shape == WidgetShape.WIDE || shape == WidgetShape.LARGE
-                        // Большая иконка кресла с подсветкой по теплу — заполняет виджет и тематична
+                        // Крупная иконка кресла (нейтральная) — заполняет виджет и тематична
                         if (!compact) {
-                            Icon(Icons.Rounded.AirlineSeatReclineNormal, null, tint = col.copy(alpha = 0.16f),
+                            Icon(Icons.Rounded.AirlineSeatReclineNormal, null, tint = textSub.copy(alpha = 0.18f),
                                 modifier = Modifier.align(Alignment.CenterEnd).size(min(w, h) * (if (isWide) 0.72f else 0.5f)))
                         }
                         Column(Modifier.align(Alignment.CenterStart), verticalArrangement = Arrangement.Center) {
                             val tSz = (if (isWide) h.value * 0.46f else minOf(w.value, h.value) * 0.44f).coerceIn(30f, 68f)
                             Text(t?.let { "$it°" } ?: "—", fontSize = tSz.sp, fontWeight = FontWeight.Light,
-                                color = col, letterSpacing = (-2).sp, lineHeight = tSz.sp)
+                                color = textCol, letterSpacing = (-2).sp, lineHeight = tSz.sp)
                             if (!compact && status.isNotEmpty()) {
                                 Text(status, fontSize = if (isWide) 16.sp else 14.sp, fontWeight = FontWeight.Medium, color = textSub)
                             }
