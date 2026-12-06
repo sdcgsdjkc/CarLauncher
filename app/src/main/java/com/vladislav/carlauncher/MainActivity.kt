@@ -401,6 +401,7 @@ private fun LauncherRoot(viewModel: HomeViewModel, isDark: Boolean) {
                 btConnected    = btConnected,
                 obdData        = { obdDataState.value },
                 obdConnected   = obdState == com.vladislav.carlauncher.data.Obd2State.CONNECTED,
+                starline       = viewModel.starline.collectAsState().value,
                 wifiConnected  = wifiConnected,
                 internetOnline = internetOnline,
                 onCellular     = onCellular,

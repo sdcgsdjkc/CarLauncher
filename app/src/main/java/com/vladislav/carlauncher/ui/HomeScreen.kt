@@ -7,8 +7,12 @@ import android.graphics.drawable.Drawable
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -447,6 +451,7 @@ fun HomeScreen(
                                 WidgetType.OBD     -> ObdWidget(obdState, obdData, isDark, shape, wMod)
                                 WidgetType.THERMOMETER -> ThermometerWidget(thermometers, isDark, shape, wMod)
                                 WidgetType.STARLINE -> StarlineWidget(starline, isDark, shape, wMod)
+                                WidgetType.CAR -> CarStatusWidget(starline, isDark, shape, wMod)
                             }
 
                             // Edit mode: intercept all internal touches
@@ -1436,43 +1441,29 @@ private fun ObdVal(value: String, label: String, isDark: Boolean, valueColor: Co
 private fun StarlineWidget(
     state: com.vladislav.carlauncher.data.StarlineState?, isDark: Boolean, shape: WidgetShape, modifier: Modifier
 ) {
+    val textCol = if (isDark) White else LightText
     val textSub = if (isDark) Gray60 else LightTextSub
-    val divCol = if (isDark) Color(0xFF23264A) else Color(0xFFE2E2EA)
-    WidgetPanel(modifier, isDark) { _, _ ->
+    WidgetPanel(modifier, isDark) { w, h ->
         Column(Modifier.fillMaxSize()) {
-            WidgetHeader(Icons.Rounded.Shield, "StarLine", isDark, trailing = {
-                if (state?.ok == true) Chip("онлайн", Accent)
+            WidgetHeader(Icons.Rounded.Weekend, "Салон", isDark, trailing = {
+                if (state?.ok == true) Chip("StarLine", Accent)
             })
-            when {
-                state == null -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    Text("Настройте StarLine\nв настройках", fontSize = 13.sp, color = textSub, textAlign = TextAlign.Center)
-                }
-                !state.ok -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    Text(state.error ?: "Нет данных", fontSize = 13.sp, color = textSub, textAlign = TextAlign.Center)
-                }
-                else -> {
-                    // Строкой — только для широкого-короткого (2×1). Для 2×2, 1×2, 1×1 — вертикально.
-                    val horizontal = shape == WidgetShape.WIDE
-                    val big = shape == WidgetShape.TALL || shape == WidgetShape.LARGE
-                    val items = listOf(
-                        Triple(Icons.Rounded.Thermostat, "Двигатель", state.engineTempC?.let { "$it°" } ?: "—"),
-                        Triple(Icons.Rounded.Weekend, "Салон", state.cabinTempC?.let { "$it°" } ?: "—"),
-                        Triple(Icons.Rounded.BatteryChargingFull, "АКБ", state.voltage?.let { String.format("%.1f В", it) } ?: "—")
-                    )
-                    if (horizontal) {
-                        Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                            items.forEachIndexed { i, it ->
-                                if (i > 0) Box(Modifier.width(1.dp).fillMaxHeight(0.5f).background(divCol))
-                                SlBlock(it.first, it.second, it.third, isDark, Modifier.weight(1f), big = true)
-                            }
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.CenterStart) {
+                when {
+                    state == null -> Text("Настройте StarLine\nв настройках", fontSize = 13.sp, color = textSub, textAlign = TextAlign.Center)
+                    !state.ok -> Text(state.error ?: "Нет данных", fontSize = 13.sp, color = textSub, textAlign = TextAlign.Center)
+                    else -> {
+                        val t = state.cabinTempC
+                        val col = when {
+                            t == null -> textCol
+                            t >= 30 -> Color(0xFFFF9F0A)
+                            t <= 5 -> Color(0xFF64D2FF)
+                            else -> textCol
                         }
-                    } else {
-                        Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.SpaceEvenly) {
-                            items.forEachIndexed { i, it ->
-                                if (i > 0 && big) Box(Modifier.fillMaxWidth().height(1.dp).background(divCol))
-                                SlBlock(it.first, it.second, it.third, isDark, Modifier.fillMaxWidth(), big = big)
-                            }
-                        }
+                        val isWide = shape == WidgetShape.WIDE || shape == WidgetShape.LARGE
+                        val tSz = (if (isWide) h.value * 0.5f else minOf(w.value, h.value) * 0.46f).coerceIn(30f, 72f)
+                        Text(t?.let { "$it°" } ?: "—", fontSize = tSz.sp, fontWeight = FontWeight.Light,
+                            color = col, letterSpacing = (-2).sp, lineHeight = tSz.sp)
                     }
                 }
             }
@@ -1481,17 +1472,69 @@ private fun StarlineWidget(
 }
 
 @Composable
-private fun SlBlock(icon: ImageVector, label: String, value: String, isDark: Boolean, modifier: Modifier, big: Boolean) {
-    val textCol = if (isDark) White else LightText
+private fun CarStatusWidget(
+    state: com.vladislav.carlauncher.data.StarlineState?, isDark: Boolean, shape: WidgetShape, modifier: Modifier
+) {
     val textSub = if (isDark) Gray60 else LightTextSub
-    Column(modifier.padding(vertical = 4.dp, horizontal = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = Accent, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(5.dp))
-            Text(label, fontSize = 12.sp, color = textSub, maxLines = 1)
+    val open = state?.ok == true && state.doorsOpen
+    val p by animateFloatAsState(if (open) 1f else 0f, tween(600), label = "doors")
+    WidgetPanel(modifier, isDark) { _, _ ->
+        Column(Modifier.fillMaxSize()) {
+            WidgetHeader(Icons.Rounded.DirectionsCar, "Машина", isDark, trailing = {
+                when {
+                    state?.ok != true -> {}
+                    state.doorsOpen -> Chip("Открыто", Color(0xFFFF9F0A))
+                    else -> Chip("Закрыто", Accent)
+                }
+            })
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                if (state?.ok != true) {
+                    Text(state?.error ?: "Настройте StarLine", fontSize = 13.sp, color = textSub, textAlign = TextAlign.Center)
+                } else {
+                    Canvas(Modifier.fillMaxSize()) { drawCar(p, isDark) }
+                }
+            }
         }
-        Text(value, fontSize = if (big) 30.sp else 22.sp, fontWeight = FontWeight.Light, color = textCol, letterSpacing = (-1).sp)
     }
+}
+
+/** Вид сверху: корпус + 4 двери (качаются при открытии) + багажник. Сандеро 1 — концевик один на все. */
+private fun DrawScope.drawCar(p: Float, isDark: Boolean) {
+    val bodyCol = if (isDark) Color(0xFF2B2F52) else Color(0xFFC6CADA)
+    val glass = if (isDark) Color(0xFF1B2040) else Color(0xFFDCE0ED)
+    val stroke = if (isDark) Color(0xFF3A3E6B) else Color(0xFFAEB4CC)
+    val openCol = Color(0xFFFF9F0A)
+    // Оставляем поля: двери уезжают вбок, багажник — вниз
+    val carH = minOf(size.height * 0.78f, size.width * 1.35f)
+    val carW = carH * 0.46f
+    val cx = size.width / 2; val cy = size.height / 2 - carH * 0.04f
+    val left = cx - carW / 2; val right = cx + carW / 2; val top = cy - carH / 2; val bottom = cy + carH / 2
+    val r = carW * 0.26f
+    // корпус + стёкла
+    drawRoundRect(bodyCol, Offset(left, top), Size(carW, carH), CornerRadius(r))
+    drawRoundRect(glass, Offset(left + carW * 0.15f, top + carH * 0.10f), Size(carW * 0.70f, carH * 0.14f), CornerRadius(r * 0.5f)) // лобовое
+    drawRoundRect(glass, Offset(left + carW * 0.15f, top + carH * 0.33f), Size(carW * 0.70f, carH * 0.34f), CornerRadius(r * 0.4f)) // крыша
+    drawRoundRect(bodyCol, Offset(left + carW * 0.10f, top + carH * 0.38f), Size(carW * 0.80f, carH * 0.24f), CornerRadius(r * 0.3f)) // сиденья/центр
+    drawRoundRect(stroke, Offset(left, top), Size(carW, carH), CornerRadius(r), style = Stroke(1.5f * density))
+    // багажник сзади (при открытии съезжает назад и подсвечивается)
+    val tW = carW * 0.68f; val tH = carH * 0.11f
+    val tOff = p * carH * 0.14f
+    drawRoundRect(androidx.compose.ui.graphics.lerp(bodyCol, openCol, p),
+        Offset(cx - tW / 2, bottom - tH + tOff), Size(tW, tH), CornerRadius(r * 0.4f))
+    drawRoundRect(stroke, Offset(cx - tW / 2, bottom - tH + tOff), Size(tW, tH), CornerRadius(r * 0.4f), style = Stroke(1f * density))
+    // двери: 2 слева, 2 справа — качаются наружу
+    val dThk = carW * 0.14f; val dLen = carH * 0.19f; val ang = p * 74f
+    val doorCol = androidx.compose.ui.graphics.lerp(bodyCol, openCol, p)
+    fun door(hx: Float, hy: Float, toLeft: Boolean) {
+        rotate(if (toLeft) -ang else ang, Offset(hx, hy)) {
+            val rx = if (toLeft) hx - dThk else hx
+            drawRoundRect(doorCol, Offset(rx, hy), Size(dThk, dLen), CornerRadius(dThk * 0.35f))
+            drawRoundRect(stroke, Offset(rx, hy), Size(dThk, dLen), CornerRadius(dThk * 0.35f), style = Stroke(1f * density))
+        }
+    }
+    val yFront = top + carH * 0.33f; val yRear = top + carH * 0.53f
+    door(left, yFront, true); door(left, yRear, true)
+    door(right, yFront, false); door(right, yRear, false)
 }
 
 @Composable

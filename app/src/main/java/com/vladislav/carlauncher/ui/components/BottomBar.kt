@@ -55,6 +55,7 @@ fun BottomBar(
     btConnected: Boolean = false,
     obdData: () -> com.vladislav.carlauncher.data.Obd2Data = { com.vladislav.carlauncher.data.Obd2Data() },
     obdConnected: Boolean = false,
+    starline: com.vladislav.carlauncher.data.StarlineState? = null,
     wifiConnected: Boolean = false,
     internetOnline: Boolean = false,
     onCellular: Boolean = false,
@@ -151,6 +152,10 @@ fun BottomBar(
                     if (obdConnected) {
                         Spacer(Modifier.height(4.dp))
                         ObdMiniStatus(obdData, statusTint)
+                    } else if (starline?.ok == true && (starline.voltage != null || starline.engineTempC != null)) {
+                        // OBD нет — показываем вольтаж и температуру двигателя со StarLine
+                        Spacer(Modifier.height(4.dp))
+                        VoltTempStatus(starline.voltage, starline.engineTempC, statusTint)
                     }
                 }
 
@@ -364,13 +369,19 @@ private fun launchPackageOrAction(context: Context, pkg: String, fallback: Inten
 @Composable
 private fun ObdMiniStatus(obdData: () -> com.vladislav.carlauncher.data.Obd2Data, tint: Color) {
     val d = obdData()
+    VoltTempStatus(d.voltage, d.coolantTemp, tint)
+}
+
+/** \u0412\u043E\u043B\u044C\u0442\u0430\u0436 + \u0442\u0435\u043C\u043F\u0435\u0440\u0430\u0442\u0443\u0440\u0430 \u0434\u0432\u0438\u0433\u0430\u0442\u0435\u043B\u044F \u0432 \u043F\u0440\u0430\u0432\u043E\u043C \u043D\u0438\u0437\u0443 (OBD \u0438\u043B\u0438 StarLine). */
+@Composable
+private fun VoltTempStatus(voltage: Float?, temp: Int?, tint: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.BatteryChargingFull, null, tint = tint, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(2.dp))
-        Text("%.1fV".format(d.voltage), fontSize = 12.sp, color = tint, fontWeight = FontWeight.Medium)
+        Text(voltage?.let { "%.1fV".format(it) } ?: "\u2014", fontSize = 12.sp, color = tint, fontWeight = FontWeight.Medium)
         Spacer(Modifier.width(10.dp))
         Icon(Icons.Rounded.Thermostat, null, tint = tint, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(2.dp))
-        Text("${d.coolantTemp}\u00B0", fontSize = 12.sp, color = tint, fontWeight = FontWeight.Medium)
+        Text(temp?.let { "$it\u00B0" } ?: "\u2014", fontSize = 12.sp, color = tint, fontWeight = FontWeight.Medium)
     }
 }

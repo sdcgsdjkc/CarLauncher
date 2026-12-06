@@ -3,7 +3,7 @@ package com.vladislav.carlauncher.data
 import androidx.compose.material.icons.rounded.*
 
 enum class WidgetType {
-    SPEED, WEATHER, APPS, MEDIA, CLOCK, APP, NAV, SYSTEM, OBD, THERMOMETER, STARLINE;
+    SPEED, WEATHER, APPS, MEDIA, CLOCK, APP, NAV, SYSTEM, OBD, THERMOMETER, STARLINE, CAR;
 
     fun label(): String = when (this) {
         SPEED   -> "Спидометр"
@@ -16,7 +16,8 @@ enum class WidgetType {
         SYSTEM  -> "Система"
         OBD     -> "OBD-II"
         THERMOMETER -> "Термометр"
-        STARLINE -> "StarLine"
+        STARLINE -> "Салон"
+        CAR -> "Машина"
     }
 
     /** Иконка для настроек/превью */
@@ -31,7 +32,8 @@ enum class WidgetType {
         SYSTEM -> androidx.compose.material.icons.Icons.Rounded.Memory
         OBD -> androidx.compose.material.icons.Icons.Rounded.DirectionsCar
         THERMOMETER -> androidx.compose.material.icons.Icons.Rounded.Thermostat
-        STARLINE -> androidx.compose.material.icons.Icons.Rounded.Shield
+        STARLINE -> androidx.compose.material.icons.Icons.Rounded.Weekend
+        CAR -> androidx.compose.material.icons.Icons.Rounded.DirectionsCar
     }
 
     fun description(): String = when (this) {
@@ -45,7 +47,8 @@ enum class WidgetType {
         SYSTEM  -> "Батарея, RAM, температура"
         OBD     -> "RPM, напряжение, температура ДВС"
         THERMOMETER -> "BLE термометр Xiaomi"
-        STARLINE -> "Двигатель, салон, вольтаж (StarLine)"
+        STARLINE -> "Температура салона (StarLine)"
+        CAR -> "Двери и багажник (StarLine)"
     }
 }
 

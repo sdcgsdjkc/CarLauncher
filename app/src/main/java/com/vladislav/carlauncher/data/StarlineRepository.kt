@@ -13,6 +13,8 @@ data class StarlineState(
     val engineTempC: Int? = null,
     val cabinTempC: Int? = null,
     val voltage: Float? = null,
+    /** Сработал концевик (на Сандеро 1 все двери на одном проводе) — открыта хотя бы одна дверь или багажник. */
+    val doorsOpen: Boolean = false,
     val fetchTime: Long = System.currentTimeMillis(),
     val ok: Boolean = false,
     val error: String? = null
@@ -44,10 +46,13 @@ class StarlineRepository {
                     dev = loadDevice()
                 }
                 dev ?: return@withContext StarlineState(ok = false, error = "Нет устройства")
+                val cs = dev.optJSONObject("car_state")
+                val doorsOpen = (cs?.optInt("door", 0) ?: 0) != 0 || (cs?.optInt("trunk", 0) ?: 0) != 0
                 StarlineState(
                     engineTempC = dev.opt("etemp").asIntOrNull(),
                     cabinTempC = dev.opt("ctemp").asIntOrNull(),
                     voltage = dev.opt("battery").asFloatOrNull(),
+                    doorsOpen = doorsOpen,
                     ok = true
                 )
             } catch (e: Exception) {
