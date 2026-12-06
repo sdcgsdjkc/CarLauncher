@@ -871,7 +871,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     com.vladislav.carlauncher.BuildConfig.STARLINE_SECRET,
                     com.vladislav.carlauncher.BuildConfig.STARLINE_LOGIN,
                     com.vladislav.carlauncher.BuildConfig.STARLINE_PASS)
-                delay(5 * 60_000L)   // StarLine обновляется медленно; раз в 5 минут достаточно
+                delay(90_000L)   // опрос раз в 90с (один лёгкий GET user_info, нагрузки нет)
             }
         }
     }
