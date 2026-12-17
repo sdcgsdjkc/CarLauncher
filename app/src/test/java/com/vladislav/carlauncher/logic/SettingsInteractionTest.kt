@@ -41,13 +41,13 @@ class SettingsInteractionTest {
 
     @Test fun selectOnSchemeOpensEditor() {
         setUp()
-        rule.onAllNodes(hasText("Приложения"))[0].performClick()   // прямоугольник на схеме
-        rule.onNodeWithText("Размер — нажми клетку").assertExists() // открылся редактор размеров
+        rule.onAllNodes(hasText("Приложения"))[1].performClick()   // прямоугольник на схеме ([0] — пункт меню слева)
+        rule.onNodeWithText("Размер — нажмите клетку").assertExists() // открылся редактор размеров
     }
 
     @Test fun sizeGridChangesSize() {
         setUp()
-        rule.onAllNodes(hasText("Медиаплеер"))[1].performClick()   // строка в списке
+        rule.onAllNodes(hasText("Музыка"))[1].performClick()   // строка в списке
         rule.onNodeWithContentDescription("4×1").performScrollTo().performClick()   // клетка сетки 4×1
         rule.waitForIdle()
         assertEquals(4, widgets[1].colSpan)
@@ -56,7 +56,7 @@ class SettingsInteractionTest {
 
     @Test fun arrowsMoveAndDeleteRemoves() {
         setUp()
-        rule.onAllNodes(hasText("Медиаплеер"))[1].performClick()
+        rule.onAllNodes(hasText("Музыка"))[1].performClick()
         rule.onNodeWithText("Убрать").assertExists()
         // стрелка вправо: медиаплеер встаёт после «Приложений»
         rule.onAllNodes(hasClickAction() and hasAnyDescendant(hasText("Убрать")).not())
@@ -71,6 +71,6 @@ class SettingsInteractionTest {
         rule.onNodeWithText("Погода").performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals(WidgetType.WEATHER, widgets.last().type)
-        rule.onNodeWithText("Размер — нажми клетку").assertExists()    // новый виджет сразу открыт
+        rule.onNodeWithText("Размер — нажмите клетку").assertExists()    // новый виджет сразу открыт
     }
 }

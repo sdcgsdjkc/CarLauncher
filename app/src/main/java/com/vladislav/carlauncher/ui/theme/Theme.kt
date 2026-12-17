@@ -61,3 +61,15 @@ fun artworkFilter(isDark: Boolean): androidx.compose.ui.graphics.ColorFilter? =
  * 2 — сильный (плюс однотонные карточки и без плавных анимаций текста/нажатий).
  */
 val LocalLiteMode = androidx.compose.runtime.staticCompositionLocalOf { 0 }
+
+/**
+ * Единые цвета переключателей (аудит #12): у выключенного — заметная рамка и ползунок
+ * (по умолчанию в светлой теме они были 1.4:1 к белой карточке).
+ */
+@Composable
+fun carSwitchColors(isDark: Boolean) = androidx.compose.material3.SwitchDefaults.colors(
+    checkedThumbColor = White, checkedTrackColor = Accent, checkedBorderColor = Accent,
+    uncheckedThumbColor = if (isDark) Gray60 else LightTextSub,
+    uncheckedTrackColor = if (isDark) Gray20 else LightPress,
+    uncheckedBorderColor = if (isDark) Gray60 else LightTextSub,
+)

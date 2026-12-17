@@ -9,6 +9,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.AddToHomeScreen
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.vladislav.carlauncher.data.AppInfo
 import com.vladislav.carlauncher.ui.components.AppIconCard
 import com.vladislav.carlauncher.ui.theme.*
+import kotlinx.coroutines.launch
 
 private const val COLUMNS = 5
 private const val ROWS = 3
@@ -36,9 +40,18 @@ fun AppDrawerScreen(
     isDark: Boolean,
     iconSizeMode: Int = 1,
     onAppClick: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** Долгое нажатие → «На главный экран»; возвращает текст подтверждения (аудит 2, #31) */
+    onAddToHome: (String) -> String = { "" },
+    /** Долгое нажатие → «В быстрый доступ»; возвращает текст подтверждения */
+    onAddToQuick: (String) -> String = { "" },
 ) {
     var query by remember { mutableStateOf("") }
+    var menuFor by remember { mutableStateOf<AppInfo?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(notice) { if (notice != null) { kotlinx.coroutines.delay(3_000); notice = null } }
+    androidx.activity.compose.BackHandler(enabled = menuFor != null) { menuFor = null }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val filtered by remember(apps) {
         derivedStateOf {
             if (query.isBlank()) apps
@@ -51,7 +64,8 @@ fun AppDrawerScreen(
 
     val bg       = if (isDark) Color(0xFF060612) else Color(0xFFF2F2F8)
     val divColor = if (isDark) Divider else LightDivider
-    val labelCol = if (isDark) Gray40 else LightTextSub
+    val labelCol = if (isDark) Gray60 else LightTextSub   // было Gray40 — 2.3:1 (аудит #11)
+    val pageScope = rememberCoroutineScope()
 
     Box(
         modifier = Modifier
@@ -116,7 +130,8 @@ fun AppDrawerScreen(
                     AppGridPage(
                         apps = pageApps,
                         isDark = isDark,
-                        onAppClick = { pkg -> onAppClick(pkg); onDismiss() }
+                        onAppClick = { pkg -> onAppClick(pkg); onDismiss() },
+                        onAppLongClick = { menuFor = it }
                     )
                 }
             }
@@ -126,26 +141,75 @@ fun AppDrawerScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 14.dp, top = 6.dp),
+                        .padding(bottom = 4.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // Точки страниц нажимаются (48 dp зона) — листать можно не только свайпом (аудит #11)
                     repeat(pages.size) { i ->
                         val isActive = pagerState.currentPage == i
                         Box(
                             modifier = Modifier
-                                .padding(horizontal = 4.dp)
-                                .size(if (isActive) 10.dp else 7.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    if (isActive) Accent
-                                    else (if (isDark) Gray40 else LightDivider)
-                                )
-                        )
+                                .clickable(onClickLabel = "Страница ${i + 1}") {
+                                    pageScope.launch { pagerState.animateScrollToPage(i) }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(if (isActive) 12.dp else 10.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isActive) Accent
+                                        else (if (isDark) Gray60 else LightTextSub).copy(alpha = 0.6f)
+                                    )
+                            )
+                        }
                     }
                 }
             } else {
                 Spacer(Modifier.height(14.dp))
+            }
+        }
+
+        // Меню по долгому нажатию (аудит 2, #31) — статичная карточка по центру, без анимаций
+        menuFor?.let { app ->
+            val cardBg = if (isDark) Color(0xFF15172E) else Color.White
+            val textCol = if (isDark) White else LightText
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f))
+                .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null) { menuFor = null },
+                contentAlignment = Alignment.Center) {
+                Column(Modifier.width(420.dp).clip(RoundedCornerShape(RadiusCard)).background(cardBg)
+                    .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null) {}
+                    .padding(20.dp)) {
+                    Text(app.name, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = textCol, maxLines = 1)
+                    Spacer(Modifier.height(14.dp))
+                    MenuAction("На главный экран", Icons.Rounded.AddToHomeScreen, isDark) {
+                        notice = onAddToHome(app.packageName); menuFor = null
+                    }
+                    MenuAction("В быстрый доступ", Icons.Rounded.PushPin, isDark) {
+                        notice = onAddToQuick(app.packageName); menuFor = null
+                    }
+                    MenuAction("О приложении", Icons.Rounded.Info, isDark) {
+                        menuFor = null
+                        try {
+                            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.parse("package:${app.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+        }
+
+        notice?.takeIf { it.isNotBlank() }?.let { msg ->
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp)
+                .clip(RoundedCornerShape(RadiusInner)).background(if (isDark) Color(0xF2232646) else Color(0xF214142B))
+                .padding(horizontal = 20.dp, vertical = 14.dp)) {
+                Text(msg, fontSize = 15.sp, color = White)
             }
         }
     }
@@ -155,7 +219,8 @@ fun AppDrawerScreen(
 private fun AppGridPage(
     apps: List<AppInfo>,
     isDark: Boolean,
-    onAppClick: (String) -> Unit
+    onAppClick: (String) -> Unit,
+    onAppLongClick: (AppInfo) -> Unit = {}
 ) {
     // Fill grid: ROWS rows x COLUMNS columns
     Column(
@@ -177,6 +242,7 @@ private fun AppGridPage(
                             app = app,
                             isDark = isDark,
                             onClick = { onAppClick(app.packageName) },
+                            onLongClick = { onAppLongClick(app) },
                             cardWidth = 120.dp,
                             containerSize = 72.dp,
                             iconSize = 52.dp,
@@ -192,6 +258,16 @@ private fun AppGridPage(
 }
 
 @Composable
+private fun MenuAction(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, isDark: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = TouchPrimary).clip(RoundedCornerShape(RadiusInner))
+        .clickable(onClick = onClick).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = accentText(isDark), modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(14.dp))
+        Text(label, fontSize = 16.sp, color = if (isDark) White else LightText)
+    }
+}
+
+@Composable
 private fun DrawerSearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
@@ -199,14 +275,14 @@ private fun DrawerSearchBar(
     modifier: Modifier = Modifier
 ) {
     val bg      = if (isDark) Color(0xFF101028) else Color(0xFFF0F0F8)
-    val iconCol = if (isDark) Gray40 else LightTextSub
-    val hintCol = if (isDark) Gray40 else LightDivider
+    val iconCol = if (isDark) Gray60 else LightTextSub
+    val hintCol = if (isDark) Gray60 else LightTextSub   // было 1.96:1 (аудит #11)
     val textCol = if (isDark) White else LightText
 
     Row(
         modifier = modifier
-            .height(44.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .height(48.dp)
+            .clip(RoundedCornerShape(RadiusInner))
             .background(bg)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -215,7 +291,7 @@ private fun DrawerSearchBar(
         Spacer(Modifier.width(10.dp))
         Box(Modifier.weight(1f)) {
             if (query.isEmpty()) {
-                Text("Поиск...", color = hintCol, fontSize = 15.sp, fontWeight = FontWeight.Light)
+                Text("Поиск…", color = hintCol, fontSize = 15.sp, fontWeight = FontWeight.Light)
             }
             BasicTextField(
                 value = query,
@@ -230,12 +306,12 @@ private fun DrawerSearchBar(
             Spacer(Modifier.width(8.dp))
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .clickable { onQueryChange("") },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Close, null, tint = iconCol, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Close, "Очистить поиск", tint = iconCol, modifier = Modifier.size(22.dp))
             }
         }
     }

@@ -40,13 +40,13 @@ private class Flake {
 fun SnowOverlay(isDark: Boolean, modifier: Modifier = Modifier) {
     val lite = LocalLiteMode.current
     if (lite >= 2) return
-    val count = if (lite >= 1) 22 else 38
+    val count = if (lite >= 1) 14 else 22
     val flakes = remember(count) { Array(count) { Flake() } }
     var tick by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(count) {
         var last = 0L
-        val minStepNs = 32_000_000L   // ~30 кадров/с — щадим слабый GPU, глазу хватает
+        val minStepNs = 55_000_000L   // ~18 кадров/с — заметно щадим слабый PowerVR, для снега глазу хватает
         while (true) {
             androidx.compose.runtime.withFrameNanos { now ->
                 if (last == 0L || now - last >= minStepNs) {

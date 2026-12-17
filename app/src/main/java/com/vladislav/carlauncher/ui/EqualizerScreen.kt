@@ -64,13 +64,13 @@ fun EqualizerScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(TouchMin)
                         .clip(CircleShape)
                         .background(Accent.copy(alpha = 0.15f))
                         .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Accent, modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад", tint = accentText(isDark), modifier = Modifier.size(24.dp))
                 }
                 Spacer(Modifier.width(14.dp))
                 Text(
@@ -80,21 +80,33 @@ fun EqualizerScreen(
                 Spacer(Modifier.weight(1f))
 
                 if (eqSupported == true) {
+                    // «Сбросить» — все полосы в 0 дБ (аудит 2, #17)
+                    val flat = bandLevels.take(bandCount).all { it == 0 }
+                    Row(
+                        Modifier.heightIn(min = TouchMin)
+                            .graphicsLayer { alpha = if (eqEnabled && !flat) 1f else 0.45f }
+                            .clip(RoundedCornerShape(RadiusInner))
+                            .background(Accent.copy(alpha = if (isDark) 0.15f else 0.12f))
+                            .clickable(enabled = eqEnabled && !flat) {
+                                for (i in 0 until bandCount.coerceAtMost(bandLevels.size)) onBandLevelChange(i, 0)
+                            }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.RestartAlt, null, tint = accentText(isDark), modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Сбросить", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = accentText(isDark))
+                    }
+                    Spacer(Modifier.width(20.dp))
                     Text(
-                        if (eqEnabled) "ВКЛ" else "ВЫКЛ",
-                        fontSize = 13.sp, color = if (eqEnabled) Accent else textSub,
-                        letterSpacing = 1.sp
+                        if (eqEnabled) "Вкл" else "Выкл",
+                        fontSize = 15.sp, color = if (eqEnabled) accentText(isDark) else textSub
                     )
                     Spacer(Modifier.width(8.dp))
                     Switch(
                         checked = eqEnabled,
                         onCheckedChange = onEqEnabledChange,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = White,
-                            checkedTrackColor = Accent,
-                            uncheckedThumbColor = if (isDark) Gray60 else LightTextSub,
-                            uncheckedTrackColor = if (isDark) Gray20 else LightDivider
-                        )
+                        colors = carSwitchColors(isDark)
                     )
                 }
             }
@@ -117,7 +129,7 @@ fun EqualizerScreen(
                             Text("Эквалайзер не поддерживается", color = textCol, fontSize = 15.sp)
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                "Аудио DSP этого устройства не поддерживает глобальные эффекты",
+                                "Звуковой чип магнитолы его не поддерживает. Можно выбрать приложение-эквалайзер: Настройки → Звук",
                                 color = textSub, fontSize = 12.sp, textAlign = TextAlign.Center,
                                 modifier = Modifier.widthIn(max = 400.dp)
                             )
@@ -146,7 +158,7 @@ fun EqualizerScreen(
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
                                         Text(
-                                            text = "${if (db >= 0) "+" else ""}${String.format("%.1f", db)}",
+                                            text = "${if (db > 0) "+" else ""}${String.format(java.util.Locale("ru"), "%.1f", db)} дБ",
                                             fontSize = 13.sp,
                                             color = if (eqEnabled) Accent else textSub,
                                             fontWeight = FontWeight.Medium
@@ -188,11 +200,11 @@ fun EqualizerScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     presetNames.forEachIndexed { idx, name ->
                                         PresetChip(
-                                            name = name,
+                                            name = eqPresetRu(name),
                                             isDark = isDark,
                                             enabled = eqEnabled,
                                             selected = idx == selectedPreset,
@@ -231,7 +243,7 @@ fun EqualizerScreen(
                                 Spacer(Modifier.height(4.dp))
                                 EffectSlider(
                                     icon = Icons.Rounded.VolumeUp,
-                                    label = "Усил",
+                                    label = "Громче",
                                     value = loudnessGain / 1000f,
                                     valueText = "${loudnessGain / 10}%",
                                     enabled = eqEnabled,
@@ -265,10 +277,10 @@ private fun EffectSlider(
         Icon(
             icon, null,
             tint = if (enabled) Accent else textSub,
-            modifier = Modifier.size(14.dp)
+            modifier = Modifier.size(18.dp)
         )
-        Spacer(Modifier.width(4.dp))
-        Text(label, fontSize = 12.sp, color = textSub, modifier = Modifier.width(40.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontSize = 13.sp, color = textSub, maxLines = 1, modifier = Modifier.width(54.dp))
         Slider(
             value = value.coerceIn(0f, 1f),
             onValueChange = onValueChange,
@@ -281,9 +293,9 @@ private fun EffectSlider(
                 disabledActiveTrackColor = textSub.copy(alpha = 0.4f),
                 disabledInactiveTrackColor = if (isDark) Gray20 else LightDivider
             ),
-            modifier = Modifier.weight(1f).height(24.dp)
+            modifier = Modifier.weight(1f).height(TouchMin)   // было 24 dp (аудит #13)
         )
-        Text(valueText, fontSize = 12.sp, color = textSub, modifier = Modifier.width(40.dp))
+        Text(valueText, fontSize = 13.sp, color = textSub, modifier = Modifier.width(42.dp))
     }
 }
 
@@ -505,36 +517,38 @@ private fun PresetChip(
         else               -> Color(0xFFF2F2F7)
     }
     val text = when {
-        selected           -> Accent
+        selected           -> accentText(isDark)
         !enabled && isDark -> Gray40
         !enabled           -> LightDivider
         isDark             -> Gray80
         else               -> LightText
     }
-    val borderMod = if (selected) Modifier.border(1.dp, Accent.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+    val borderMod = if (selected) Modifier.border(1.dp, Accent.copy(alpha = 0.5f), RoundedCornerShape(RadiusChip))
                     else Modifier
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .heightIn(min = TouchMin)          // было ~40 dp (аудит #13)
+            .clip(RoundedCornerShape(RadiusChip))
             .background(bg)
             .then(borderMod)
             .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.CenterStart
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (selected) {
-                Icon(Icons.Rounded.CheckCircle, null, tint = Accent, modifier = Modifier.size(12.dp))
-                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Rounded.CheckCircle, null, tint = Accent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
             }
-            Text(name, fontSize = 12.sp, color = text, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
+            Text(name, fontSize = 14.sp, color = text, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
         }
     }
 }
 
 private fun freqLabel(hz: Int): String = when {
-    hz >= 1000 -> "${String.format("%.1f", hz / 1000f)}k"
-    hz > 0     -> "${hz}Hz"
-    else       -> "-"
+    hz >= 1000 -> "${String.format(java.util.Locale("ru"), "%.1f", hz / 1000f).removeSuffix(",0")} кГц"
+    hz > 0     -> "$hz Гц"
+    else       -> "—"
 }

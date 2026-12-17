@@ -85,13 +85,13 @@ fun QuickSettingsPanel(
                 Spacer(Modifier.weight(1f))
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(TouchMin)
                         .clip(CircleShape)
                         .background(if (isDark) Gray20 else LightDivider)
                         .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Close, null, tint = textCol, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Close, "Закрыть", tint = textCol, modifier = Modifier.size(24.dp))
                 }
             }
 
@@ -152,7 +152,7 @@ fun QuickSettingsPanel(
                     )
                     onDismiss()
                 }
-                QsButton(Icons.Rounded.Notifications, "Увед.", isDark, onClick = onOpenNotifications)
+                QsButton(Icons.Rounded.Notifications, "Уведомления", isDark, onClick = onOpenNotifications)
             }
         }
     }

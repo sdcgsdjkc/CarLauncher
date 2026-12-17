@@ -11,7 +11,7 @@ val Divider      = Color(0xFF1A1A30)
 
 val White        = Color(0xFFFFFFFF)
 val Gray80       = Color(0xFFD0D0DC)
-val Gray60       = Color(0xFF7E7E96)
+val Gray60       = Color(0xFF9294AE)   // вторичный текст: ~6:1 на тёмных карточках (аудит #20)
 val Gray40       = Color(0xFF4A4A60)
 val Gray20       = Color(0xFF252540)
 
@@ -28,6 +28,18 @@ val LightTextSub = Color(0xFF6B6B88)
 val LightCard    = Color(0xFFFFFFFF)
 val LightPress   = Color(0xFFE8E8F0)
 val LightAccentGlow = Color(0x203D8BFF)
+
+// ── Текстовые токены (аудит UI/UX, 2026-12-15) ────────────────────────────
+/** Акцент для МЕЛКОГО ТЕКСТА в светлой теме: #3D8BFF на белом даёт лишь 3.1:1, этот — ~5:1. Заливки — по-прежнему Accent. */
+val AccentTextLight = Color(0xFF1F66E0)
+fun accentText(isDark: Boolean): Color = if (isDark) Accent else AccentTextLight
+
+/** Цвет текста-предупреждения: в светлой теме затемняем (жёлтый/зелёный/красный на белом иначе < 3:1). */
+fun warnText(c: Color, isDark: Boolean): Color =
+    if (isDark) c else androidx.compose.ui.graphics.lerp(c, Color.Black, 0.45f)
+
+/** Вторичный текст поверх окрашенного фона (плеер): белый 72% вместо фиксированного серого. */
+val OnTintSub = Color(0xB8FFFFFF)
 
 // ── Icon background palette ───────────────────────────────────────────────
 val IconBlue      = Color(0xFF3B82F6)

@@ -61,6 +61,8 @@ import com.vladislav.carlauncher.data.DebugLog
 import com.vladislav.carlauncher.data.FytMcuBridge
 import com.vladislav.carlauncher.data.StarlineRepository
 import com.vladislav.carlauncher.data.StarlineState
+import com.vladislav.carlauncher.data.HaState
+import com.vladislav.carlauncher.data.HomeAssistantRepository
 import com.vladislav.carlauncher.data.FytMediaBridge
 import com.vladislav.carlauncher.data.HomeWidgetConfig
 import com.vladislav.carlauncher.data.Obd2Data
@@ -163,7 +165,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _showLabels = MutableStateFlow(prefs.getBoolean("show_labels", true))
     val showLabels: StateFlow<Boolean> = _showLabels.asStateFlow()
 
-    private val _wallpaperIndex = MutableStateFlow(prefs.getInt("wallpaper", 0))
+    // -2 (старый режим «по погоде») больше не выбирается в обоях → мигрируем на обычную тему
+    private val _wallpaperIndex = MutableStateFlow(prefs.getInt("wallpaper", 0).let { if (it == -2) 0 else it })
     val wallpaperIndex: StateFlow<Int> = _wallpaperIndex.asStateFlow()
 
     private val _autoTheme = MutableStateFlow(prefs.getBoolean("auto_theme", false))
@@ -861,19 +864,131 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         com.vladislav.carlauncher.BuildConfig.STARLINE_LOGIN.isNotBlank() &&
         com.vladislav.carlauncher.BuildConfig.STARLINE_PASS.isNotBlank()
 
+    /**
+     * Лимит StarLine — 1000 запросов/сутки на аккаунт (пользователя). iPhone-приложение «Сандеро» больше
+     * не используется (2026-12-15), поэтому весь лимит — лаунчеру.
+     */
+    private val starlineDailyBudget = 1000
+    private fun starlineDay(): String = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+    @Synchronized private fun starlineCountRequest() {
+        val day = starlineDay()
+        val cnt = if (prefs.getString("sl_req_day", null) == day) prefs.getInt("sl_req_count", 0) else 0
+        prefs.edit().putString("sl_req_day", day).putInt("sl_req_count", cnt + 1).apply()
+    }
+    private fun starlineRequestsToday(): Int =
+        if (prefs.getString("sl_req_day", null) == starlineDay()) prefs.getInt("sl_req_count", 0) else 0
+
+    /** Пауза между опросами StarLine по числу запросов за сутки (вынесено без изменений для показа в настройках). */
+    private fun starlineIntervalMs(used: Int): Long = when {
+        used < 700 -> 60_000L
+        used < 900 -> 120_000L
+        else -> 300_000L
+    }
+
+    /** Только чтение: состояние опроса StarLine для раздела настроек (аудит 2, #25). */
+    fun starlineStatusInfo(): com.vladislav.carlauncher.ui.StarlineStatusInfo {
+        val used = starlineRequestsToday()
+        return com.vladislav.carlauncher.ui.StarlineStatusInfo(
+            configured = starlineConfigured(), requestsToday = used,
+            budget = starlineDailyBudget, intervalMs = starlineIntervalMs(used))
+    }
+
     private fun startStarlinePolling() {
         starlineJob?.cancel()
         if (!starlineConfigured()) { _starline.value = null; return }
+        starlineRepo.onRequest = ::starlineCountRequest
+        starlineRepo.restore(prefs.getString("sl_slnet", null), prefs.getString("sl_uid", null),
+            prefs.getString("sl_slid", null), prefs.getLong("sl_time", 0L))
+        starlineRepo.persist = { slnet, uid, slid, time ->
+            prefs.edit().putString("sl_slnet", slnet).putString("sl_uid", uid)
+                .putString("sl_slid", slid).putLong("sl_time", time).apply()
+        }
         starlineJob = viewModelScope.launch {
             while (true) {
+                if (starlineRequestsToday() >= starlineDailyBudget) {
+                    // Суточная доля исчерпана — ждём следующих суток, проверяя раз в 10 минут
+                    delay(600_000L); continue
+                }
                 _starline.value = starlineRepo.fetch(
                     com.vladislav.carlauncher.BuildConfig.STARLINE_APP_ID,
                     com.vladislav.carlauncher.BuildConfig.STARLINE_SECRET,
                     com.vladislav.carlauncher.BuildConfig.STARLINE_LOGIN,
                     com.vladislav.carlauncher.BuildConfig.STARLINE_PASS)
-                delay(90_000L)   // опрос раз в 90с (один лёгкий GET user_info, нагрузки нет)
+                // Чаще, пока лимита много: раз в минуту (~60/час — 10+ ч езды в сутки), ближе к лимиту реже
+                delay(starlineIntervalMs(starlineRequestsToday()))
             }
         }
+    }
+
+    // ── Home Assistant (виджет «Дом»: свет). Адрес и токен — BuildConfig/local.properties (ha.url, ha.token). ──
+    private val haRepo = HomeAssistantRepository()
+    private val _ha = MutableStateFlow<HaState?>(null)
+    val ha: StateFlow<HaState?> = _ha.asStateFlow()
+    /** Все светильники HA — для выбора в настройках (грузится по запросу). */
+    private val _haAllLights = MutableStateFlow<HaState?>(null)
+    val haAllLights: StateFlow<HaState?> = _haAllLights.asStateFlow()
+    /** Какие светильники показывать в виджете (порядок = порядок кнопок). */
+    private val _haEntities = MutableStateFlow(
+        prefs.getString("ha_entities", null)?.split(",")?.filter { it.isNotBlank() } ?: DEFAULT_HA_ENTITIES
+    )
+    val haEntities: StateFlow<List<String>> = _haEntities.asStateFlow()
+    private var haJob: Job? = null
+    /** Время последнего нажатия: пока команда идёт, опрос не затирает оптимистичное состояние. */
+    @Volatile private var haLastToggle = 0L
+    private val haUrl get() = com.vladislav.carlauncher.BuildConfig.HA_URL.trimEnd('/')
+    private val haToken get() = com.vladislav.carlauncher.BuildConfig.HA_TOKEN
+    private fun haConfigured() = haUrl.isNotBlank() && haToken.isNotBlank()
+
+    private fun startHaPolling() {
+        haJob?.cancel()
+        if (!haConfigured()) { _ha.value = null; return }
+        haJob = viewModelScope.launch {
+            while (isActive) {
+                refreshHa()
+                // Онлайн — раз в 20с; при ошибке реже, чтобы не жечь трафик впустую
+                delay(if (_ha.value?.ok == true) 20_000L else 60_000L)
+            }
+        }
+    }
+
+    private suspend fun refreshHa() {
+        val ids = _haEntities.value
+        if (ids.isEmpty()) { _ha.value = HaState(ok = true); return }
+        val started = System.currentTimeMillis()
+        val st = haRepo.fetch(haUrl, haToken, ids)
+        if (haLastToggle >= started) return
+        val prev = _ha.value
+        // Пропала связь — оставляем последние известные лампы, виджет покажет «нет связи»
+        _ha.value = if (!st.ok && prev != null && prev.lights.isNotEmpty())
+            prev.copy(ok = false, error = st.error) else st
+    }
+
+    fun toggleHaLight(entityId: String) {
+        if (!haConfigured()) return
+        haLastToggle = System.currentTimeMillis()
+        _ha.update { s -> s?.copy(lights = s.lights.map { if (it.entityId == entityId) it.copy(on = !it.on) else it }) }
+        viewModelScope.launch {
+            val ok = haRepo.toggle(haUrl, haToken, entityId)
+            if (!ok) DebugLog.e("HA", "toggle failed: $entityId")
+            delay(800L)                       // Tuya отвечает с задержкой — даём состоянию обновиться
+            haLastToggle = 0L
+            refreshHa()
+        }
+    }
+
+    fun loadHaAllLights() {
+        viewModelScope.launch {
+            _haAllLights.value = if (!haConfigured()) HaState(error = "Не заданы адрес и токен (local.properties)")
+                                 else haRepo.fetchAllLights(haUrl, haToken)
+        }
+    }
+
+    fun setHaEntitySelected(entityId: String, selected: Boolean) {
+        val cur = _haEntities.value
+        val next = if (selected) (if (entityId in cur) cur else cur + entityId) else cur - entityId
+        _haEntities.value = next
+        prefs.edit().putString("ha_entities", next.joinToString(",")).apply()
+        viewModelScope.launch { refreshHa() }
     }
 
 
@@ -976,20 +1091,26 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Домашний город (Усть-Каменогорск) — запасные координаты для погоды, пока GPS без фикса
+    private val HOME_LAT = 49.9714
+    private val HOME_LON = 82.6059
+
     @SuppressLint("MissingPermission")
     fun startLocationUpdates(context: Context) {
         try {
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
             locationManager = lm
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0.0f, locationListener)
-            locationManager?.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { loc ->
-                if (loc.hasBearing()) {
-                    _gpsBearing.value = loc.bearing
-                }
-                if (lastWeatherFetchMs.get() == 0L) {
-                    lastWeatherFetchMs.set(System.currentTimeMillis())
-                    fetchWeather(loc.latitude, loc.longitude)
-                }
+            val known = try {
+                listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
+                    .mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
+            } catch (e: SecurityException) { null }
+            if (known != null && known.hasBearing()) _gpsBearing.value = known.bearing
+            if (lastWeatherFetchMs.get() == 0L) {
+                lastWeatherFetchMs.set(System.currentTimeMillis())
+                // есть последняя известная точка — по ней; нет фикса GPS — грузим погоду по домашнему городу, GPS уточнит позже
+                if (known != null) fetchWeather(known.latitude, known.longitude)
+                else fetchWeather(HOME_LAT, HOME_LON)
             }
         } catch (e: Exception) {
         }
@@ -1007,8 +1128,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     } catch (e: SecurityException) {
                         null
                     }
-                    if (loc != null && lastWeatherFetchMs.compareAndSet(last, now)) {
-                        fetchWeather(loc.latitude, loc.longitude)
+                    if (lastWeatherFetchMs.compareAndSet(last, now)) {
+                        // есть локация — по ней; нет — по домашнему городу, чтобы обои по погоде не застревали
+                        if (loc != null) fetchWeather(loc.latitude, loc.longitude)
+                        else fetchWeather(HOME_LAT, HOME_LON)
                     }
                 }
             }
@@ -2344,6 +2467,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         mcuBridge.bind()
         viewModelScope.launch { delay(4000L); applyButtonLightOnBoot() }
         startStarlinePolling()
+        startHaPolling()
         startMediaPolling()
         if (_obdAutoConnect.value) {
             viewModelScope.launch {
@@ -2356,3 +2480,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 }
+
+/** Свет по умолчанию в виджете «Дом» (entity_id в Home Assistant). */
+private val DEFAULT_HA_ENTITIES = listOf(
+    "light.ves_svet", "light.kukhnia_svet", "light.kukhnia_lenta", "light.spalnia_svet", "light.spalnia_lampa"
+)

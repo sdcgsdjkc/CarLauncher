@@ -26,6 +26,9 @@ android {
         buildConfigField("String", "STARLINE_SECRET", sl("starline.secret"))
         buildConfigField("String", "STARLINE_LOGIN", sl("starline.login"))
         buildConfigField("String", "STARLINE_PASS", sl("starline.pass"))
+        // Home Assistant (виджет «Дом»): адрес (CloudPub) и долгоживущий токен
+        buildConfigField("String", "HA_URL", sl("ha.url"))
+        buildConfigField("String", "HA_TOKEN", sl("ha.token"))
     }
 
     signingConfigs {

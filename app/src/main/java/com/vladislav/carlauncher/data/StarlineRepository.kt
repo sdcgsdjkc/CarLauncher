@@ -28,13 +28,28 @@ data class StarlineState(
  * Нужны: appId + appSecret (регистрация приложения на developer.starline.ru) и логин/пароль StarLine.
  */
 class StarlineRepository {
+    /** Вызывается перед каждым HTTP-запросом к StarLine — для учёта суточного лимита. */
+    var onRequest: (() -> Unit)? = null
     @Volatile private var slnet: String? = null
     @Volatile private var userId: String? = null
+    /** slid_token — позволяет продлить сессию одним запросом, без пароля (и без капчи). */
+    @Volatile private var slidToken: String? = null
+    @Volatile private var sessionTime = 0L
+
+    /** Сохранение сессии между перезапусками магнитолы (иначе каждый старт — вход по паролю → капча). */
+    var persist: ((slnet: String?, userId: String?, slidToken: String?, time: Long) -> Unit)? = null
+
+    fun restore(slnet: String?, userId: String?, slidToken: String?, time: Long) {
+        this.slnet = slnet; this.userId = userId; this.slidToken = slidToken; sessionTime = time
+    }
+
+    private fun sessionFresh() = slnet != null && userId != null &&
+        System.currentTimeMillis() - sessionTime < 23 * 3600_000L      // кука slnet живёт 24 ч
 
     suspend fun fetch(appId: String, appSecret: String, login: String, password: String): StarlineState =
         withContext(Dispatchers.IO) {
             try {
-                if (slnet == null || userId == null) {
+                if (!sessionFresh()) {
                     val err = authorize(appId, appSecret, login, password)
                     if (err != null) return@withContext StarlineState(ok = false, error = err)
                 }
@@ -47,7 +62,8 @@ class StarlineRepository {
                 }
                 dev ?: return@withContext StarlineState(ok = false, error = "Нет устройства")
                 val cs = dev.optJSONObject("car_state")
-                val doorsOpen = (cs?.optInt("door", 0) ?: 0) != 0 || (cs?.optInt("trunk", 0) ?: 0) != 0
+                fun flag(k: String) = cs?.opt(k).let { it == true || (it is Number && it.toInt() != 0) || it == "1" || it == "true" }
+                val doorsOpen = flag("door") || flag("trunk")
                 StarlineState(
                     engineTempC = dev.opt("etemp").asIntOrNull(),
                     cabinTempC = dev.opt("ctemp").asIntOrNull(),
@@ -63,6 +79,8 @@ class StarlineRepository {
 
     /** @return null при успехе, иначе текст ошибки (для виджета). */
     private fun authorize(appId: String, appSecret: String, login: String, password: String): String? {
+        // 0) продление по сохранённому slid_token — 1 запрос вместо 4, капчи не бывает
+        slidToken?.let { if (slid(it) == null) return null }
         // 1) код приложения
         val code = httpGet("https://id.starline.ru/apiV3/application/getCode?appId=$appId&secret=${md5(appSecret)}")
             ?.let { JSONObject(it) }?.optJSONObject("desc")?.optString("code")
@@ -84,17 +102,26 @@ class StarlineRepository {
             val st = lj.opt("state")
             return when (st) {
                 2 -> "Нужен код из СМС (включите у StarLine вход без 2FA или добавим позже)"
+                0 -> if (lj.optJSONObject("desc")?.has("captchaSid") == true) "StarLine просит капчу — подождите час" else "Неверный логин/пароль"
                 else -> "Неверный логин/пароль"
             }
         }
-        // 4) веб-сессия (кука slnet) — этот запрос ждёт JSON, не form
+        slidToken = userToken
+        // 4) веб-сессия (кука slnet)
+        return slid(userToken)
+    }
+
+    /** auth.slid → кука slnet + user_id. @return null при успехе. Этот запрос ждёт JSON, не form. */
+    private fun slid(token: String): String? {
         val (body, cookies) = httpPostWithCookies(
             "https://developer.starline.ru/json/v2/auth.slid",
-            JSONObject().put("slid_token", userToken).toString(),
+            JSONObject().put("slid_token", token).toString(),
             contentType = "application/json"
         ) ?: return "Ошибка сессии"
         slnet = cookies["slnet"] ?: return "Нет сессии slnet"
         userId = JSONObject(body).optString("user_id").ifBlank { return "Нет user_id" }
+        sessionTime = System.currentTimeMillis()
+        persist?.invoke(slnet, userId, token, sessionTime)
         return null
     }
 
@@ -112,6 +139,7 @@ class StarlineRepository {
 
     // ── HTTP ──
     private fun httpGet(url: String, headers: Map<String, String> = emptyMap()): String? {
+        onRequest?.invoke()
         var c: HttpURLConnection? = null
         return try {
             c = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -129,6 +157,7 @@ class StarlineRepository {
     /** POST body; возвращает тело + разобранные Set-Cookie (имя→значение). */
     private fun httpPostWithCookies(url: String, body: String, headers: Map<String, String> = emptyMap(),
                                     contentType: String = "application/x-www-form-urlencoded"): Pair<String, Map<String, String>>? {
+        onRequest?.invoke()
         var c: HttpURLConnection? = null
         return try {
             c = (URL(url).openConnection() as HttpURLConnection).apply {

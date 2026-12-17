@@ -75,7 +75,7 @@ class ScreensRender {
     }
     @Test fun settings2_open() {
         settingsContent(2)
-        rule.onAllNodes(androidx.compose.ui.test.hasText("Медиаплеер"))[1].performClick()
+        rule.onAllNodes(androidx.compose.ui.test.hasText("Музыка"))[1].performClick()
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("$out/settings_2_open.png")
     }

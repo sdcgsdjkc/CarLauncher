@@ -22,6 +22,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -40,7 +42,26 @@ import com.vladislav.carlauncher.ui.components.WALLPAPER_NAMES
 import com.vladislav.carlauncher.ui.components.WallpaperPreview
 import com.vladislav.carlauncher.ui.theme.*
 
-private enum class SettingsCategory { THEME, WALLPAPER, HOMESCREEN, LAUNCHER, DISPLAY, SOUND, OBD, THERMOMETER, SYSTEM, ABOUT }
+// Порядок = номер раздела (startSection). Новые разделы — только в конец, иначе съедут рендер-тесты.
+private enum class SettingsCategory { THEME, WALLPAPER, HOMESCREEN, LAUNCHER, DISPLAY, SOUND, OBD, THERMOMETER, SYSTEM, ABOUT, HOME_ASSISTANT, STARLINE }
+
+/** Номера разделов для перехода из виджетов и режима правки (аудит 2, #25, #27). */
+object SettingsSection {
+    const val HOMESCREEN = 2
+    const val OBD = 6
+    const val THERMOMETER = 7
+    const val SYSTEM = 8
+    const val HOME_ASSISTANT = 10
+    const val STARLINE = 11
+}
+
+/** Только для показа в разделе «StarLine»: сколько запросов ушло сегодня и как часто опрашиваем. */
+data class StarlineStatusInfo(
+    val configured: Boolean,
+    val requestsToday: Int,
+    val budget: Int,
+    val intervalMs: Long
+)
 
 @Composable
 fun SettingsScreen(
@@ -96,11 +117,32 @@ fun SettingsScreen(
     onWallpaperPosYChange: (Float) -> Unit = {},
     snowEnabled: Boolean = false,
     onSnowChange: (Boolean) -> Unit = {},
-    /** Номер раздела при открытии (для рендера экранов в тестах) */
+    haAllLights: com.vladislav.carlauncher.data.HaState? = null,
+    haSelected: List<String> = emptyList(),
+    onHaLoadLights: () -> Unit = {},
+    onHaSelectedChange: (String, Boolean) -> Unit = { _, _ -> },
+    starline: StarlineState? = null,
+    starlineInfo: StarlineStatusInfo? = null,
+    /** Номер раздела при открытии (SettingsSection.*) */
     startSection: Int = 0,
+    /** Раздел «Главный экран»: какой виджет сразу раскрыть (−1 — никакой) */
+    focusWidget: Int = -1,
+    /** Раздел «Главный экран»: сразу прокрутить к «Добавить виджет» */
+    focusAddWidget: Boolean = false,
     onDismiss: () -> Unit
 ) {
-    var selected by remember { mutableStateOf(SettingsCategory.entries.getOrElse(startSection) { SettingsCategory.THEME }) }
+    var selected by remember(startSection) {
+        mutableStateOf(SettingsCategory.entries.getOrElse(startSection) { SettingsCategory.THEME }
+            .let { if (it == SettingsCategory.ABOUT) SettingsCategory.SYSTEM else it })
+    }
+    // Плашка «Отменить» для удалений в настройках (аудит 2, #5)
+    var undo by remember { mutableStateOf<com.vladislav.carlauncher.ui.components.UndoAction?>(null) }
+    val contentScroll = rememberScrollState()
+    LaunchedEffect(focusAddWidget, selected) {
+        if (focusAddWidget && selected == SettingsCategory.HOMESCREEN) {
+            kotlinx.coroutines.delay(150); contentScroll.scrollTo(contentScroll.maxValue)
+        }
+    }
     var pickingAppForWidget by remember { mutableStateOf(false) }
     var pickingBtApp by remember { mutableStateOf(false) }
     var pickingEqApp by remember { mutableStateOf(false) }
@@ -122,43 +164,39 @@ fun SettingsScreen(
                     .verticalScroll(rememberScrollState())
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 22.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
-                        modifier = Modifier.size(40.dp).clip(CircleShape)
+                        modifier = Modifier.size(TouchMin).clip(CircleShape)
                             .background(Accent.copy(alpha = 0.15f)).clickable(onClick = onDismiss),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = Accent, modifier = Modifier.size(20.dp))
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад", tint = accentText(isDark), modifier = Modifier.size(24.dp))
                     }
                     Spacer(Modifier.width(12.dp))
                     Text("Настройки", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = titleColor)
                 }
 
                 Box(Modifier.fillMaxWidth().height(1.dp).background(divColor))
-                Spacer(Modifier.height(8.dp))
 
-                // ── Оформление ──
+                // Группы с заголовками (аудит 2, #30). «О приложении» — внизу раздела «Система».
+                SidebarGroup("Оформление", isDark)
                 SidebarItem(Icons.Rounded.Palette, "Тема", selected == SettingsCategory.THEME, isDark) { selected = SettingsCategory.THEME }
                 SidebarItem(Icons.Rounded.Wallpaper, "Обои", selected == SettingsCategory.WALLPAPER, isDark) { selected = SettingsCategory.WALLPAPER }
                 SidebarItem(Icons.Rounded.ZoomIn, "Дисплей", selected == SettingsCategory.DISPLAY, isDark) { selected = SettingsCategory.DISPLAY }
-
-                // ── Главный экран ──
-                SidebarItem(Icons.Rounded.Dashboard, "Главный экран", selected == SettingsCategory.HOMESCREEN, isDark) { selected = SettingsCategory.HOMESCREEN }
-                SidebarItem(Icons.Rounded.GridView, "Лаунчер", selected == SettingsCategory.LAUNCHER, isDark) { selected = SettingsCategory.LAUNCHER }
-
-                // ── Мультимедиа ──
+                SidebarGroup("Главный экран", isDark)
+                SidebarItem(Icons.Rounded.Dashboard, "Виджеты", selected == SettingsCategory.HOMESCREEN, isDark) { selected = SettingsCategory.HOMESCREEN }
+                SidebarItem(Icons.Rounded.GridView, "Приложения", selected == SettingsCategory.LAUNCHER, isDark) { selected = SettingsCategory.LAUNCHER }
+                SidebarGroup("Звук и устройства", isDark)
                 SidebarItem(Icons.Rounded.VolumeUp, "Звук", selected == SettingsCategory.SOUND, isDark) { selected = SettingsCategory.SOUND }
-
-                // ── Устройства ──
                 SidebarItem(Icons.Rounded.DirectionsCar, "OBD-II", selected == SettingsCategory.OBD, isDark) { selected = SettingsCategory.OBD }
                 SidebarItem(Icons.Rounded.Thermostat, "Термометры", selected == SettingsCategory.THERMOMETER, isDark) { selected = SettingsCategory.THERMOMETER }
-
-                // ── Система ──
+                SidebarItem(Icons.Rounded.Home, "Дом", selected == SettingsCategory.HOME_ASSISTANT, isDark) { selected = SettingsCategory.HOME_ASSISTANT }
+                SidebarItem(Icons.Rounded.Key, "StarLine", selected == SettingsCategory.STARLINE, isDark) { selected = SettingsCategory.STARLINE }
+                Box(Modifier.padding(horizontal = 20.dp, vertical = 6.dp).fillMaxWidth().height(1.dp).background(divColor))
                 SidebarItem(Icons.Rounded.PhoneAndroid, "Система", selected == SettingsCategory.SYSTEM, isDark) { selected = SettingsCategory.SYSTEM }
-                SidebarItem(Icons.Rounded.Info, "О приложении", selected == SettingsCategory.ABOUT, isDark) { selected = SettingsCategory.ABOUT }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(8.dp))
             }
 
             Box(Modifier.width(1.dp).fillMaxHeight().background(divColor))
@@ -166,14 +204,15 @@ fun SettingsScreen(
             // ── Right content ─────────────────────────────────────────
             Column(
                 modifier = Modifier.weight(1f).fillMaxHeight().background(contentBg)
-                    .verticalScroll(rememberScrollState()).padding(28.dp)
+                    .verticalScroll(contentScroll).padding(28.dp)
             ) {
                 when (selected) {
                     SettingsCategory.THEME -> ThemeSection(isDark, autoTheme, onThemeChange, onAutoThemeChange)
                     SettingsCategory.WALLPAPER -> WallpaperSection(isDark, wallpaperIndex, onWallpaperChange,
                         customWallpaper, wallpaperDim, onPickCustomWallpaper, onWallpaperDimChange,
                         wallpaperPosY, onWallpaperPosYChange)
-                    SettingsCategory.HOMESCREEN -> HomeScreenSection(isDark, homeWidgets, allApps, onHomeWidgetsChange) { pickingAppForWidget = true }
+                    SettingsCategory.HOMESCREEN -> HomeScreenSection(isDark, homeWidgets, allApps, onHomeWidgetsChange,
+                        focusWidget = focusWidget, onRemoved = { undo = it }) { pickingAppForWidget = true }
                     SettingsCategory.LAUNCHER -> LauncherSection(isDark, showLabels, onShowLabelsChange,
                         pinnedCount, onPinnedCountChange, drawerIconSize, onDrawerIconSizeChange,
                         hideSystemApps, onHideSystemAppsChange)
@@ -185,12 +224,17 @@ fun SettingsScreen(
                     SettingsCategory.OBD -> ObdSection(isDark, obdState, obdIp, obdPort, obdElmVersion,
                         obdAutoConnect, obdSupportedPids, onObdIpChange, onObdPortChange, onObdConnect, onObdDisconnect, onObdAutoConnectChange)
                     SettingsCategory.THERMOMETER -> ThermometerSection(isDark, thermometers, bleScanning,
-                        bleFoundDevices, onStartBleScan, onStopBleScan, onAddThermometer, onRemoveThermometer)
-                    SettingsCategory.SYSTEM -> SystemSettingsSection(isDark)
-                    SettingsCategory.ABOUT -> AboutSection(isDark)
+                        bleFoundDevices, onStartBleScan, onStopBleScan, onAddThermometer, onRemoveThermometer,
+                        onRemoved = { undo = it })
+                    SettingsCategory.SYSTEM, SettingsCategory.ABOUT -> { SystemSettingsSection(isDark); Spacer(Modifier.height(28.dp)); AboutSection(isDark) }
+                    SettingsCategory.STARLINE -> StarlineSection(isDark, starline, starlineInfo)
+                    SettingsCategory.HOME_ASSISTANT -> HomeAssistantSection(isDark, haAllLights, haSelected, onHaLoadLights, onHaSelectedChange)
                 }
             }
         }
+
+        com.vladislav.carlauncher.ui.components.UndoBar(undo, isDark, onDone = { undo = null },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp, start = 230.dp))
 
         // App picker overlay for BT music app
         if (pickingBtApp) {
@@ -239,16 +283,23 @@ fun SettingsScreen(
 
 // ── Sidebar item ──────────────────────────────────────────────────────────
 @Composable
+private fun SidebarGroup(title: String, isDark: Boolean) {
+    Text(title, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = if (isDark) Gray60 else LightTextSub,
+        modifier = Modifier.padding(start = 22.dp, top = 8.dp, bottom = 2.dp))
+}
+
+@Composable
 private fun SidebarItem(icon: ImageVector, label: String, selected: Boolean, isDark: Boolean, onClick: () -> Unit) {
     val selectedBg = if (isDark) SurfacePress else Color(0xFFE8E8F2)
     val iconCol    = if (selected) Accent else (if (isDark) Gray60 else LightTextSub)
     val labelCol   = if (selected) (if (isDark) White else LightText) else (if (isDark) Gray80 else LightTextSub)
 
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp)
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
+            .heightIn(min = TouchMin)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) selectedBg else Color.Transparent)
-            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
+            .clickable(onClick = onClick).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, null, tint = iconCol, modifier = Modifier.size(18.dp))
@@ -266,18 +317,26 @@ private fun SidebarItem(icon: ImageVector, label: String, selected: Boolean, isD
 private fun ThemeSection(isDark: Boolean, autoTheme: Boolean, onThemeChange: (Boolean) -> Unit, onAutoThemeChange: (Boolean) -> Unit) {
     SectionTitle("Тема оформления", isDark)
     Spacer(Modifier.height(6.dp))
-    SectionSubtitle("Выберите тему для лаунчера", isDark)
+    // При авто-теме ручной выбор перебивают фары — показываем это и не даём «выбрать» впустую (аудит 2, #8)
+    SectionSubtitle(if (autoTheme) "Тема переключается по фарам. Сейчас: ${if (isDark) "тёмная" else "светлая"}"
+        else "Выберите тему для лаунчера", isDark)
     Spacer(Modifier.height(20.dp))
 
-    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        ThemeCard("Тёмная", "Ночная палитра", isDark, true) { onThemeChange(true) }
-        ThemeCard("Светлая", "Дневная палитра", !isDark, false) { onThemeChange(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.graphicsLayer { alpha = if (autoTheme) 0.45f else 1f }) {
+        ThemeCard("Тёмная", "Ночная палитра", isDark, true, enabled = !autoTheme) { onThemeChange(true) }
+        ThemeCard("Светлая", "Дневная палитра", !isDark, false, enabled = !autoTheme) { onThemeChange(false) }
+    }
+    if (autoTheme) {
+        Spacer(Modifier.height(8.dp))
+        Text("Чтобы выбрать вручную, выключите «Тёмная тема с фарами»", fontSize = 13.sp,
+            color = if (isDark) Gray60 else LightTextSub)
     }
 
     Spacer(Modifier.height(20.dp))
 
-    SettingToggle(Icons.Rounded.Brightness4, "Авто тема (Illumination)",
-        "Темная тема при включении фар", autoTheme, isDark, onAutoThemeChange)
+    SettingToggle(Icons.Rounded.Brightness4, "Тёмная тема с фарами",
+        "Включается вместе с фарами", autoTheme, isDark, onAutoThemeChange)
 }
 
 // ── Section: Обои ─────────────────────────────────────────────────────────
@@ -298,10 +357,11 @@ private fun WallpaperSection(
 
     SectionTitle("Обои", isDark)
     Spacer(Modifier.height(6.dp))
-    SectionSubtitle("Фон главного экрана. Свечения статичные — на скорость не влияют", isDark)
+    SectionSubtitle("Фон главного экрана. Спокойные фоны — не нагружают магнитолу", isDark)
     Spacer(Modifier.height(20.dp))
 
-    val tiles = (0 until WALLPAPER_COUNT).toList() + com.vladislav.carlauncher.ui.components.WALLPAPER_WEATHER + WALLPAPER_CUSTOM
+    // «По погоде» убрано из выбора обоев — есть отдельный тумблер эффектов по погоде
+    val tiles = (0 until WALLPAPER_COUNT).toList() + WALLPAPER_CUSTOM
     tiles.chunked(4).forEach { row ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             row.forEach { idx ->
@@ -383,7 +443,7 @@ private fun WallpaperSection(
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Image, null, tint = Accent, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Выбрать другой файл", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Accent)
+                Text("Выбрать другой файл", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = accentText(isDark))
             }
         }
     }
@@ -391,31 +451,34 @@ private fun WallpaperSection(
 
 /** Варианты размера: (колонки, строки, название). Экран — 4 колонки × 2 строки. */
 private val SIZE_PRESETS = listOf(
-    Triple(1, 1, "Маленький"), Triple(1, 2, "Высокий"), Triple(2, 1, "Широкий"),
-    Triple(2, 2, "Большой"), Triple(3, 1, "Длинный"), Triple(3, 2, "Огромный"), Triple(4, 1, "Полоса"), Triple(4, 2, "Весь экран")
+    Triple(1, 1, "Маленький · 1×1"), Triple(1, 2, "Высокий · 1×2"), Triple(2, 1, "Широкий · 2×1"),
+    Triple(2, 2, "Большой · 2×2"), Triple(3, 1, "Длинный · 3×1"), Triple(3, 2, "Огромный · 3×2"), Triple(4, 1, "Полоса · 4×1"), Triple(4, 2, "Весь экран · 4×2")
 )
 private fun sizeName(cs: Int, rs: Int) = SIZE_PRESETS.firstOrNull { it.first == cs && it.second == rs }?.third
     ?: "${cs}×${rs}"
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun HomeScreenSection(
     isDark: Boolean,
     homeWidgets: List<HomeWidgetConfig>,
     allApps: List<AppInfo>,
     onHomeWidgetsChange: (List<HomeWidgetConfig>) -> Unit,
+    focusWidget: Int = -1,
+    onRemoved: (com.vladislav.carlauncher.ui.components.UndoAction) -> Unit = {},
     onPickApp: () -> Unit
 ) {
     val cardBg   = if (isDark) Surface else LightCard
     val textCol  = if (isDark) White else LightText
     val textSub  = if (isDark) Gray60 else LightTextSub
-    var selected by remember { mutableStateOf(-1) }
+    var selected by remember(focusWidget) { mutableStateOf(focusWidget) }
     if (selected >= homeWidgets.size) selected = -1
 
     fun update(list: List<HomeWidgetConfig>) = onHomeWidgetsChange(list)
     fun appNameOf(c: HomeWidgetConfig) = if (c.type == WidgetType.APP)
         allApps.find { it.packageName == c.extra }?.name ?: c.extra?.substringAfterLast('.') else null
 
-    SectionTitle("Главный экран", isDark)
+    SectionTitle("Виджеты главного экрана", isDark)
     Spacer(Modifier.height(6.dp))
     SectionSubtitle("Нажмите на виджет на схеме или в списке, чтобы изменить его размер и место", isDark)
     Spacer(Modifier.height(20.dp))
@@ -423,7 +486,7 @@ private fun HomeScreenSection(
     // ── Превью экрана по страницам ──
     val pages = remember(homeWidgets) { placeWidgetsPages(homeWidgets) }
     if (selected >= 0) {
-        Text("Нажмите на свободную клетку, чтобы перенести виджет туда", fontSize = 13.sp, color = Accent)
+        Text("Нажмите на свободную клетку, чтобы перенести виджет туда", fontSize = 13.sp, color = accentText(isDark))
         Spacer(Modifier.height(8.dp))
     }
     // Когда виджет выбран — добавляем пустую «новую страницу», чтобы можно было перенести туда
@@ -467,7 +530,7 @@ private fun HomeScreenSection(
                             contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(p.config.type.icon(), null, tint = if (sel) Accent else textSub, modifier = Modifier.size(20.dp))
-                                Text(appNameOf(p.config) ?: p.config.type.label(), fontSize = 11.sp,
+                                Text(appNameOf(p.config) ?: p.config.type.label(), fontSize = 12.sp,
                                     color = if (sel) textCol else textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -485,7 +548,10 @@ private fun HomeScreenSection(
         if (homeWidgets.isEmpty()) Text("Пока пусто — добавьте виджет ниже", fontSize = 13.sp, color = textSub)
         homeWidgets.forEachIndexed { index, config ->
             val sel = index == selected
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cardBg)
+            // Пришли из режима правки («Размер») — прокрутить к раскрытому виджету (аудит 2, #27)
+            val bring = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+            if (sel && index == focusWidget) LaunchedEffect(Unit) { kotlinx.coroutines.delay(150); bring.bringIntoView() }
+            Column(Modifier.fillMaxWidth().bringIntoViewRequester(bring).clip(RoundedCornerShape(14.dp)).background(cardBg)
                 .border(if (sel) 1.5.dp else 0.dp, if (sel) Accent else Color.Transparent, RoundedCornerShape(14.dp))) {
                 Row(Modifier.fillMaxWidth().clickable { selected = if (sel) -1 else index }
                     .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -508,14 +574,14 @@ private fun HomeScreenSection(
                                 update(homeWidgets.toMutableList().also { it[index] = config.copy(colSpan = cs, rowSpan = rs) })
                         }
                         // Размер = область сетки: тыкаешь клетку, виджет занимает от левого-верхнего угла до неё
-                        Text("Размер — нажми клетку", fontSize = 13.sp, color = textSub)
+                        Text("Размер — нажмите клетку", fontSize = 13.sp, color = textSub)
                         Spacer(Modifier.height(8.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 SizeGridPicker(config.colSpan, config.rowSpan, isDark) { cs, rs -> setSize(cs, rs) }
                                 Spacer(Modifier.height(8.dp))
                                 Text(sizeName(config.colSpan, config.rowSpan), fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold, color = Accent)
+                                    fontWeight = FontWeight.SemiBold, color = accentText(isDark))
                             }
                         }
                         Spacer(Modifier.height(12.dp))
@@ -526,11 +592,14 @@ private fun HomeScreenSection(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             listOf(Icons.Rounded.ArrowBack, Icons.Rounded.ArrowUpward, Icons.Rounded.ArrowDownward, Icons.Rounded.ArrowForward)
                                 .forEachIndexed { k, icon ->
-                                    ActionBtn(icon, "", enabled = moves[k] != null, isDark = isDark) { moves[k]?.let { update(it) } }
+                                    ActionBtn(icon, "", enabled = moves[k] != null, isDark = isDark,
+                                        desc = listOf("Влево", "Вверх", "Вниз", "Вправо")[k]) { moves[k]?.let { update(it) } }
                                 }
                             Spacer(Modifier.weight(1f))
                             ActionBtn(Icons.Rounded.Delete, "Убрать", enabled = true, isDark = isDark, danger = true) {
+                                val before = homeWidgets
                                 update(homeWidgets.toMutableList().also { it.removeAt(index) }); selected = -1
+                                onRemoved(com.vladislav.carlauncher.ui.components.UndoAction("Виджет удалён") { update(before) })
                             }
                         }
                     }
@@ -558,7 +627,7 @@ private fun HomeScreenSection(
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(wType.label(), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textCol, maxLines = 1)
-                            Text(wType.description(), fontSize = 11.sp, color = textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(wType.description(), fontSize = 12.sp, color = textSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Icon(Icons.Rounded.Add, null, tint = textSub, modifier = Modifier.size(20.dp))
                     }
@@ -593,12 +662,13 @@ private fun SizeGridPicker(cs: Int, rs: Int, isDark: Boolean, onPick: (Int, Int)
 }
 
 @Composable
-private fun ActionBtn(icon: ImageVector, label: String, enabled: Boolean, isDark: Boolean, danger: Boolean = false, onClick: () -> Unit) {
-    val c = when { !enabled -> (if (isDark) Gray40 else LightDivider); danger -> Color(0xFFFF453A); else -> Accent }
-    Row(Modifier.clip(RoundedCornerShape(10.dp)).background(c.copy(alpha = 0.12f))
-        .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
+private fun ActionBtn(icon: ImageVector, label: String, enabled: Boolean, isDark: Boolean, danger: Boolean = false,
+                      desc: String? = null, onClick: () -> Unit) {
+    val c = when { !enabled -> (if (isDark) Gray40 else LightDivider); danger -> warnText(Color(0xFFFF453A), isDark); else -> accentText(isDark) }
+    Row(Modifier.heightIn(min = TouchMin).clip(RoundedCornerShape(RadiusInner)).background(c.copy(alpha = 0.12f))
+        .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = c, modifier = Modifier.size(if (label.isEmpty()) 22.dp else 18.dp))
+        Icon(icon, desc, tint = c, modifier = Modifier.size(if (label.isEmpty()) 22.dp else 18.dp))
         if (label.isNotEmpty()) {
             Spacer(Modifier.width(6.dp))
             Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c)
@@ -607,28 +677,13 @@ private fun ActionBtn(icon: ImageVector, label: String, enabled: Boolean, isDark
 }
 
 @Composable
-private fun SmallBtn(tint: Color, icon: ImageVector?, onClick: () -> Unit) {
-    if (icon == null) {
-        Spacer(Modifier.size(36.dp))
-        return
-    }
-    Box(
-        modifier = Modifier.size(36.dp).clip(RoundedCornerShape(9.dp))
-            .background(tint.copy(alpha = 0.1f)).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
-    }
-}
-
-@Composable
-private fun ThemeCard(title: String, subtitle: String, selected: Boolean, previewDark: Boolean, onClick: () -> Unit) {
+private fun ThemeCard(title: String, subtitle: String, selected: Boolean, previewDark: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     val borderCol = if (selected) Accent else Color(0xFF444460)
     Column(
         modifier = Modifier.width(220.dp).clip(RoundedCornerShape(14.dp))
             .border(2.dp, borderCol, RoundedCornerShape(14.dp))
             .background(if (previewDark) Color(0xFF16162A) else LightSurface)
-            .clickable(onClick = onClick).padding(14.dp),
+            .clickable(enabled = enabled, onClick = onClick).padding(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(modifier = Modifier.fillMaxWidth().height(100.dp).clip(RoundedCornerShape(8.dp))
@@ -652,15 +707,15 @@ private fun ThemeCard(title: String, subtitle: String, selected: Boolean, previe
         }
         Spacer(Modifier.height(10.dp))
         Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-            color = if (selected) Accent else (if (previewDark) White else LightText))
+            color = if (selected) accentText(previewDark) else (if (previewDark) White else LightText))
         Spacer(Modifier.height(2.dp))
-        Text(subtitle, fontSize = 11.sp, color = if (previewDark) Gray60 else LightTextSub)
+        Text(subtitle, fontSize = 12.sp, color = if (previewDark) Gray60 else LightTextSub)
         if (selected) {
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.CheckCircle, null, tint = Accent, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Активна", fontSize = 11.sp, color = Accent)
+                Text("Активна", fontSize = 12.sp, color = accentText(previewDark))
             }
         }
     }
@@ -678,9 +733,9 @@ private fun LauncherSection(
     val textCol = if (isDark) White else LightText
     val textSub = if (isDark) Gray60 else LightTextSub
 
-    SectionTitle("Лаунчер", isDark)
+    SectionTitle("Приложения", isDark)
     Spacer(Modifier.height(6.dp))
-    SectionSubtitle("Быстрый доступ и ящик приложений", isDark)
+    SectionSubtitle("Виджет «Приложения» и список всех приложений", isDark)
     Spacer(Modifier.height(20.dp))
 
     // Pinned slot count
@@ -692,8 +747,8 @@ private fun LauncherSection(
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text("Слоты быстрого доступа", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textCol)
-            Text("Количество закреплённых приложений", fontSize = 12.sp, color = textSub, lineHeight = 15.sp)
+            Text("Приложения в виджете", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textCol)
+            Text("Сколько иконок показывать", fontSize = 12.sp, color = textSub, lineHeight = 15.sp)
         }
         Spacer(Modifier.width(8.dp))
         SegmentRow(items = listOf(4, 5, 6, 8, 9, 12), selected = pinnedCount, isDark = isDark,
@@ -715,17 +770,17 @@ private fun LauncherSection(
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text("Размер иконок в ящике", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textCol)
+            Text("Размер иконок в списке", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textCol)
             Text("Влияет на количество колонок", fontSize = 12.sp, color = textSub, lineHeight = 15.sp)
         }
         Spacer(Modifier.width(8.dp))
         SegmentRow(items = listOf(0, 1, 2), selected = drawerIconSize, isDark = isDark,
-            label = { when (it) { 0 -> "S"; 2 -> "L"; else -> "M" } }, onSelect = onDrawerIconSizeChange)
+            label = { when (it) { 0 -> "Мелкие"; 2 -> "Крупные"; else -> "Средние" } }, onSelect = onDrawerIconSizeChange)
     }
 
     Spacer(Modifier.height(12.dp))
-    SettingToggle(Icons.Rounded.VisibilityOff, "Скрыть системные",
-        "Убрать предустановленные приложения из ящика", hideSystemApps, isDark, onHideSystemAppsChange)
+    SettingToggle(Icons.Rounded.VisibilityOff, "Скрыть системные приложения",
+        "Не показывать предустановленные приложения в списке", hideSystemApps, isDark, onHideSystemAppsChange)
 }
 
 @Composable
@@ -739,10 +794,11 @@ private fun <T> SegmentRow(items: List<T>, selected: T, isDark: Boolean, label: 
         items.forEach { item ->
             val sel = item == selected
             Box(
-                modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                // 48 dp и по ширине, и по высоте (аудит 2, #3)
+                modifier = Modifier.sizeIn(minWidth = TouchMin, minHeight = TouchMin).clip(RoundedCornerShape(6.dp))
                     .background(if (sel) Accent else Color.Transparent)
                     .clickable { onSelect(item) }
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(label(item), fontSize = 13.sp, fontWeight = FontWeight.Bold,
@@ -779,11 +835,16 @@ private fun DisplaySection(isDark: Boolean, uiScale: Float, onUiScaleChange: (Fl
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text("Масштаб интерфейса", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textCol)
-            Text("${(uiScale * 100).toInt()}%", fontSize = 12.sp, color = textSub)
+            // Масштаб меняет плотность всего UI — применяем, когда палец отпущен, иначе ползунок
+            // «уезжает» из-под пальца и весь экран перекладывается на каждом шаге (аудит 2, #2)
+            var draft by remember(uiScale) { mutableFloatStateOf(uiScale) }
+            Text("${(draft * 100).roundToInt()}%" + if (draft != uiScale) " — применится, когда отпустите" else "",
+                fontSize = 12.sp, color = textSub)
             Spacer(Modifier.height(4.dp))
             Slider(
-                value = uiScale,
-                onValueChange = onUiScaleChange,
+                value = draft,
+                onValueChange = { draft = it },
+                onValueChangeFinished = { if (draft != uiScale) onUiScaleChange(draft) },
                 valueRange = 0.8f..1.5f,
                 steps = 13,
                 colors = SliderDefaults.colors(
@@ -793,9 +854,8 @@ private fun DisplaySection(isDark: Boolean, uiScale: Float, onUiScaleChange: (Fl
                 )
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("80%", fontSize = 10.sp, color = textSub)
-                Text("100%", fontSize = 10.sp, color = textSub)
-                Text("150%", fontSize = 10.sp, color = textSub)
+                Text("80%", fontSize = 12.sp, color = textSub)
+                Text("150%", fontSize = 12.sp, color = textSub)
             }
         }
     }
@@ -846,7 +906,7 @@ private fun DisplaySection(isDark: Boolean, uiScale: Float, onUiScaleChange: (Fl
             Text("Снег, дождь и гроза по реальной погоде", fontSize = 12.sp, color = textSub)
         }
         Switch(checked = snowEnabled, onCheckedChange = onSnowChange,
-            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Accent))
+            colors = carSwitchColors(isDark))
     }
 
     Spacer(Modifier.height(12.dp))
@@ -875,43 +935,23 @@ private fun SoundSection(
             ?: btMusicApp.substringAfterLast('.')
     }
 
-    SectionTitle("Звук и медиа", isDark)
+    SectionTitle("Звук", isDark)
     Spacer(Modifier.height(6.dp))
     SectionSubtitle("Громкость, плеер и эквалайзер", isDark)
     Spacer(Modifier.height(20.dp))
-    SettingLink(Icons.Rounded.VolumeUp, "Громкость и звук", "Мелодии, уведомления, медиа", isDark) {
+    SettingLink(Icons.Rounded.VolumeUp, "Громкость и звук", "Системные настройки звука", isDark) {
         context.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
     Spacer(Modifier.height(12.dp))
 
-    // BT music app selector
-    val cardBg  = if (isDark) Surface else LightCard
-    val textCol = if (isDark) White else LightText
-    val subCol  = if (isDark) Gray60 else LightTextSub
-    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cardBg)
-        .clickable(onClick = onPickBtApp).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Accent.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.PhoneAndroid, null, tint = Accent, modifier = Modifier.size(20.dp))
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Bluetooth плеер", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textCol)
-            Text("Автозапуск при подключении: $btAppName", fontSize = 11.sp, color = subCol, lineHeight = 14.sp)
-        }
-        if (btMusicApp != null) {
-            Box(modifier = Modifier.size(36.dp).clip(RoundedCornerShape(9.dp))
-                .background(Color(0xFFFF3B30).copy(alpha = 0.1f)).clickable(onClick = onResetBtApp),
-                contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Close, null, tint = Color(0xFFFF3B30), modifier = Modifier.size(18.dp))
-            }
-            Spacer(Modifier.width(4.dp))
-        }
-        Icon(Icons.Rounded.ChevronRight, null, tint = if (isDark) Gray40 else LightDivider, modifier = Modifier.size(18.dp))
+    // BT music app selector — кнопки сброса/открытия вынесены из кликабельной строки и стали 48 dp (аудит 2, #4)
+    PickerRow(Icons.Rounded.PhoneAndroid, Accent, "Плеер для телефона",
+        "Открывать при подключении: ${if (btMusicApp == null) "выбирается сам" else btAppName}", isDark, onPickBtApp) {
+        if (btMusicApp != null) RowIconBtn(Icons.Rounded.Close, "Сбросить выбор плеера", Color(0xFFFF3B30), isDark, onResetBtApp)
     }
 
     Spacer(Modifier.height(12.dp))
-    SettingLink(Icons.Rounded.MusicNote, "Медиаплеер", "Открыть системный плеер", isDark) {
+    SettingLink(Icons.Rounded.MusicNote, "Музыкальное приложение", "Открыть музыкальное приложение", isDark) {
         val intent = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_APP_MUSIC); addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
         try { context.startActivity(intent) } catch (_: Exception) {}
     }
@@ -919,40 +959,52 @@ private fun SoundSection(
 
     // EQ app selector
     val eqAppName = remember(eqApp, allApps) {
-        if (eqApp == null) "Не выбран"
+        if (eqApp == null) "встроенный"
         else allApps.find { it.packageName == eqApp }?.name
             ?: eqApp.substringAfterLast('.')
     }
-    Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cardBg)
-        .clickable(onClick = onPickEqApp).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF8E44AD).copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.GraphicEq, null, tint = Color(0xFF8E44AD), modifier = Modifier.size(20.dp))
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Эквалайзер", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textCol)
-            Text("Автозапуск в фоне: $eqAppName", fontSize = 11.sp, color = subCol, lineHeight = 14.sp)
-        }
+    PickerRow(Icons.Rounded.GraphicEq, Color(0xFF8E44AD), "Приложение эквалайзера",
+        "Кнопка эквалайзера открывает: $eqAppName", isDark, onPickEqApp) {
         if (eqApp != null) {
-            Box(modifier = Modifier.size(36.dp).clip(RoundedCornerShape(9.dp))
-                .background(Color(0xFFFF3B30).copy(alpha = 0.1f)).clickable(onClick = onResetEqApp),
-                contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.Close, null, tint = Color(0xFFFF3B30), modifier = Modifier.size(18.dp))
-            }
-            Spacer(Modifier.width(4.dp))
+            RowIconBtn(Icons.Rounded.Close, "Сбросить выбор эквалайзера", Color(0xFFFF3B30), isDark, onResetEqApp)
+            RowIconBtn(Icons.Rounded.OpenInNew, "Открыть эквалайзер", Accent, isDark, onOpenEqualizer)
         }
-        if (eqApp != null) {
-            Box(modifier = Modifier.size(36.dp).clip(RoundedCornerShape(9.dp))
-                .background(Accent.copy(alpha = 0.12f)).clickable(onClick = onOpenEqualizer),
-                contentAlignment = Alignment.Center) {
-                Icon(Icons.Rounded.OpenInNew, null, tint = Accent, modifier = Modifier.size(18.dp))
-            }
-            Spacer(Modifier.width(4.dp))
-        }
-        Icon(Icons.Rounded.ChevronRight, null, tint = if (isDark) Gray40 else LightDivider, modifier = Modifier.size(18.dp))
     }
+}
 
+/** Строка выбора: основная часть кликабельна, дополнительные кнопки — отдельно справа (аудит 2, #4). */
+@Composable
+private fun PickerRow(icon: ImageVector, iconTint: Color, title: String, subtitle: String, isDark: Boolean,
+                      onClick: () -> Unit, trailing: @Composable RowScope.() -> Unit) {
+    val cardBg  = if (isDark) Surface else LightCard
+    val textCol = if (isDark) White else LightText
+    val subCol  = if (isDark) Gray60 else LightTextSub
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cardBg),
+        verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).clickable(onClick = onClick).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(iconTint.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = iconTint, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = textCol)
+                Text(subtitle, fontSize = 12.sp, color = subCol, lineHeight = 15.sp)
+            }
+            Icon(Icons.Rounded.ChevronRight, null, tint = subCol, modifier = Modifier.size(22.dp))
+        }
+        trailing()
+        Spacer(Modifier.width(8.dp))
+    }
+}
+
+@Composable
+private fun RowIconBtn(icon: ImageVector, desc: String, tint: Color, isDark: Boolean, onClick: () -> Unit) {
+    Box(Modifier.padding(start = 4.dp).size(TouchMin).clip(RoundedCornerShape(RadiusInner))
+        .background(tint.copy(alpha = if (isDark) 0.14f else 0.10f)).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        Icon(icon, desc, tint = warnText(tint, isDark), modifier = Modifier.size(22.dp))
+    }
 }
 
 
@@ -980,7 +1032,7 @@ private fun ObdSection(
     var ipText by remember(obdIp) { mutableStateOf(obdIp) }
     var portText by remember(obdPort) { mutableStateOf(obdPort.toString()) }
 
-    SectionTitle("OBD-II (ELM327 WiFi)", isDark)
+    SectionTitle("OBD-II (адаптер ELM327 Wi‑Fi)", isDark)
     Spacer(Modifier.height(6.dp))
     SectionSubtitle("Подключение к диагностическому адаптеру", isDark)
     Spacer(Modifier.height(20.dp))
@@ -999,17 +1051,21 @@ private fun ObdSection(
         Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(statusColor))
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
+            // Статус живёт здесь, а не в кнопке; при ошибке — что проверить (аудит 2, #7, #14)
             Text(
                 when (obdState) {
-                    Obd2State.CONNECTED -> "Подключен"
-                    Obd2State.CONNECTING -> "Подключение..."
-                    Obd2State.ERROR -> "Ошибка подключения"
-                    Obd2State.DISCONNECTED -> "Отключен"
+                    Obd2State.CONNECTED -> "Подключён"
+                    Obd2State.CONNECTING -> "Подключаемся…"
+                    Obd2State.ERROR -> "Адаптер не отвечает — пробуем снова"
+                    Obd2State.DISCONNECTED -> "Не подключён"
                 },
                 fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textCol
             )
-            if (connected && elmVersion.isNotEmpty()) {
-                Text("$elmVersion  •  $supportedPids PIDs", fontSize = 11.sp, color = textSub)
+            when {
+                connected && elmVersion.isNotEmpty() ->
+                    Text("$elmVersion  •  данных: $supportedPids", fontSize = 12.sp, color = textSub)
+                obdState == Obd2State.ERROR ->
+                    Text("Проверьте Wi‑Fi «WiFi_OBDII» и зажигание", fontSize = 12.sp, color = textSub)
             }
         }
     }
@@ -1020,46 +1076,53 @@ private fun ObdSection(
     Column(
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cardBg).padding(16.dp)
     ) {
-        Text("IP адрес адаптера", fontSize = 12.sp, color = textSub)
-        Spacer(Modifier.height(6.dp))
+        // Цифровая клавиатура, «Готово», подпись внутри поля и подсказка при ошибке (аудит 2, #6)
+        val focus = androidx.compose.ui.platform.LocalFocusManager.current
+        val ipOk = ipText.matches(Regex("""^(\d{1,3})(\.\d{1,3}){3}$""")) &&
+            ipText.split('.').all { (it.toIntOrNull() ?: 999) <= 255 }
+        val fieldColors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = Accent,
+            unfocusedBorderColor = if (isDark) Divider else LightDivider,
+            cursorColor = Accent,
+            focusedLabelColor = accentText(isDark),
+            unfocusedLabelColor = textSub,
+            disabledLabelColor = textSub,
+            disabledTextColor = textSub,
+            disabledBorderColor = if (isDark) Divider else LightDivider,
+            focusedTextColor = textCol,
+            unfocusedTextColor = textCol
+        )
         androidx.compose.material3.OutlinedTextField(
             value = ipText,
-            onValueChange = { ipText = it },
-            modifier = Modifier.fillMaxWidth().height(48.dp),
+            onValueChange = { ipText = it.filter { c -> c.isDigit() || c == '.' }.take(15) },
+            modifier = Modifier.fillMaxWidth(),
             enabled = !connected,
             singleLine = true,
-            textStyle = androidx.compose.ui.text.TextStyle(
-                fontSize = 14.sp, color = textCol
-            ),
-            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Accent,
-                unfocusedBorderColor = if (isDark) Divider else LightDivider,
-                cursorColor = Accent,
-                disabledTextColor = textSub,
-                disabledBorderColor = if (isDark) Divider else LightDivider
-            )
+            label = { Text("IP-адрес адаптера") },
+            isError = !ipOk && ipText.isNotEmpty(),
+            supportingText = if (!ipOk && ipText.isNotEmpty()) {{ Text("Пример: 192.168.0.10") }} else null,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
+                imeAction = androidx.compose.ui.text.input.ImeAction.Next),
+            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, color = textCol),
+            colors = fieldColors
         )
 
         Spacer(Modifier.height(12.dp))
 
-        Text("Порт", fontSize = 12.sp, color = textSub)
-        Spacer(Modifier.height(6.dp))
         androidx.compose.material3.OutlinedTextField(
             value = portText,
-            onValueChange = { portText = it.filter { c -> c.isDigit() } },
-            modifier = Modifier.fillMaxWidth().height(48.dp),
+            onValueChange = { portText = it.filter { c -> c.isDigit() }.take(5) },
+            modifier = Modifier.fillMaxWidth(),
             enabled = !connected,
             singleLine = true,
-            textStyle = androidx.compose.ui.text.TextStyle(
-                fontSize = 14.sp, color = textCol
-            ),
-            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Accent,
-                unfocusedBorderColor = if (isDark) Divider else LightDivider,
-                cursorColor = Accent,
-                disabledTextColor = textSub,
-                disabledBorderColor = if (isDark) Divider else LightDivider
-            )
+            label = { Text("Порт") },
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { focus.clearFocus() }),
+            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, color = textCol),
+            colors = fieldColors
         )
     }
 
@@ -1068,16 +1131,17 @@ private fun ObdSection(
     // Connect/Disconnect button
     // В CONNECTING/ERROR работает цикл переподключения — его тоже можно остановить
     val active = obdState != Obd2State.DISCONNECTED
-    val btnColor = if (active) Color(0xFFFF3B30) else Accent
+    // Кнопка — только действие; «стоп» — не разрушительное, поэтому не красный (аудит 2, #7)
+    val btnColor = if (active) (if (isDark) Gray20 else Color(0xFFE2E2EA)) else Accent
+    val btnTextCol = if (active) textCol else White
     val btnText = when (obdState) {
         Obd2State.CONNECTED -> "Отключить"
-        Obd2State.CONNECTING -> "Подключение… (остановить)"
-        Obd2State.ERROR -> "Нет связи, повтор… (остановить)"
+        Obd2State.CONNECTING, Obd2State.ERROR -> "Остановить"
         else -> "Подключить"
     }
 
     Box(
-        modifier = Modifier.fillMaxWidth().height(48.dp)
+        modifier = Modifier.fillMaxWidth().height(TouchPrimary)
             .clip(RoundedCornerShape(12.dp)).background(btnColor)
             .clickable {
                 if (active) {
@@ -1090,7 +1154,7 @@ private fun ObdSection(
             },
         contentAlignment = Alignment.Center
     ) {
-        Text(btnText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = White)
+        Text(btnText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = btnTextCol)
     }
 
     Spacer(Modifier.height(16.dp))
@@ -1105,24 +1169,24 @@ private fun ObdSection(
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text("Автоподключение", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textCol)
-            Text("Подключаться к ELM327 при запуске", fontSize = 11.sp, color = textSub)
+            Text("Подключаться к адаптеру при запуске", fontSize = 12.sp, color = textSub)
         }
         Switch(
             checked = autoConnect,
             onCheckedChange = onAutoConnectChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = Accent)
+            colors = carSwitchColors(isDark)
         )
     }
 
     Spacer(Modifier.height(20.dp))
 
     SettingInfo(Icons.Rounded.Info, "Данные",
-        "RPM, напряжение, температура ОЖ, нагрузка, дроссель, впуск, скорость, топливо, MIL/DTC, коррекция топлива, УОЗ. Неподдерживаемые PID'ы автоматически пропускаются.", isDark)
+        "Обороты, напряжение, температура двигателя, нагрузка, топливо, ошибки Check Engine и др. Чего машина не отдаёт — просто не показывается.", isDark)
 
     Spacer(Modifier.height(12.dp))
 
     SettingInfo(Icons.Rounded.Wifi, "Подключение",
-        "Подключите магнитолу к WiFi точке ELM327 (обычно WiFi_OBDII). Сокет привязывается к WiFi для обхода \"нет интернета\".", isDark)
+        "Подключите магнитолу к Wi‑Fi адаптера (обычно WiFi_OBDII). Мобильный интернет продолжит работать.", isDark)
 }
 
 // ── Section: Термометры ──────────────────────────────────────────────────
@@ -1135,7 +1199,8 @@ private fun ThermometerSection(
     onStartScan: () -> Unit,
     onStopScan: () -> Unit,
     onAdd: (mac: String, name: String, zone: String) -> Unit,
-    onRemove: (mac: String) -> Unit
+    onRemove: (mac: String) -> Unit,
+    onRemoved: (com.vladislav.carlauncher.ui.components.UndoAction) -> Unit = {}
 ) {
     val cardBg  = if (isDark) Surface else LightCard
     val textCol = if (isDark) White else LightText
@@ -1144,7 +1209,7 @@ private fun ThermometerSection(
     var pickingZoneFor by remember { mutableStateOf<Pair<String, String>?>(null) } // mac, name
     androidx.activity.compose.BackHandler(enabled = pickingZoneFor != null) { pickingZoneFor = null }
 
-    SectionTitle("BLE термометры", isDark)
+    SectionTitle("Bluetooth-термометры", isDark)
     Spacer(Modifier.height(6.dp))
     SectionSubtitle("Xiaomi Mijia LYWSD03MMC и совместимые", isDark)
     Spacer(Modifier.height(20.dp))
@@ -1164,15 +1229,19 @@ private fun ThermometerSection(
                         Text("${t.zone} — ${t.name}", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textCol)
                         Row {
                             if (!t.temperature.isNaN()) {
-                                Text("${String.format("%.1f", t.temperature)}°C", fontSize = 12.sp, color = Accent)
+                                Text("${String.format("%.1f", t.temperature)}°C", fontSize = 12.sp, color = accentText(isDark))
                                 Spacer(Modifier.width(8.dp))
                             }
                             if (t.humidity >= 0) Text("${t.humidity}%", fontSize = 12.sp, color = textSub)
-                            if (t.battery >= 0) { Spacer(Modifier.width(8.dp)); Text("Бат: ${t.battery}%", fontSize = 12.sp, color = textSub) }
+                            if (t.battery >= 0) { Spacer(Modifier.width(8.dp)); Text("Батарея ${t.battery}%", fontSize = 12.sp, color = textSub) }
                         }
-                        Text(t.mac, fontSize = 10.sp, color = textSub.copy(alpha = 0.5f))
+                        Text(t.mac, fontSize = 12.sp, color = textSub)
                     }
-                    SmallBtn(Color(0xFFFF3B30), Icons.Rounded.Delete) { onRemove(t.mac) }
+                    // 48 dp + «Отменить» (аудит 2, #4, #5)
+                    RowIconBtn(Icons.Rounded.Delete, "Удалить термометр", Color(0xFFFF3B30), isDark) {
+                        onRemove(t.mac)
+                        onRemoved(com.vladislav.carlauncher.ui.components.UndoAction("Термометр удалён") { onAdd(t.mac, t.name, t.zone) })
+                    }
                 }
                 if (index < thermometers.size - 1) {
                     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(divColor))
@@ -1190,7 +1259,7 @@ private fun ThermometerSection(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (scanning) {
                 CircularProgressIndicator(color = White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                Text("Поиск... (нажмите для остановки)", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = White)
+                Text("Ищем… — нажмите, чтобы остановить", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = White)
             } else {
                 Icon(Icons.Rounded.BluetoothSearching, null, tint = White, modifier = Modifier.size(18.dp))
                 Text("Найти термометры", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = White)
@@ -1214,7 +1283,7 @@ private fun ThermometerSection(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(name, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textCol)
-                        Text(mac, fontSize = 11.sp, color = textSub)
+                        Text(mac, fontSize = 12.sp, color = textSub)
                     }
                     Icon(Icons.Rounded.Add, null, tint = Accent, modifier = Modifier.size(20.dp))
                 }
@@ -1271,13 +1340,128 @@ private fun ThermometerSection(
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text("Совместимость", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textCol)
-            Text("Xiaomi LYWSD03MMC, MHO-C401, CGG1 и другие BLE-термометры Mijia",
+            Text("Xiaomi LYWSD03MMC, MHO-C401, CGG1 и другие Bluetooth-термометры Mijia",
                 fontSize = 12.sp, color = textSub, lineHeight = 15.sp)
         }
     }
 }
 
+// ── Section: StarLine (только просмотр; вход задаётся при сборке) ──────────
+@Composable
+private fun StarlineSection(isDark: Boolean, state: StarlineState?, info: StarlineStatusInfo?) {
+    val divColor = if (isDark) Divider else LightDivider
+    SectionTitle("StarLine", isDark)
+    Spacer(Modifier.height(6.dp))
+    SectionSubtitle("Данные для виджетов «Машина» и «Салон». Вход в аккаунт задаётся при сборке — здесь только состояние.", isDark)
+    Spacer(Modifier.height(20.dp))
+
+    val configured = info?.configured ?: (state != null)
+    val (statusTitle, statusSub) = when {
+        !configured -> "Не подключён" to "Данные входа не заданы при сборке"
+        state == null -> "Подключаемся…" to "Первый запрос ещё не выполнен"
+        state.ok -> "Подключён" to "Данные приходят"
+        else -> "Нет связи" to (friendlyError(state.error) ?: "Повторим сами")
+    }
+    val dot = when {
+        !configured -> if (isDark) Gray60 else LightTextSub
+        state?.ok == true -> Color(0xFF34C759)
+        state == null -> Color(0xFFFFCC00)
+        else -> Color(0xFFFF3B30)
+    }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (isDark) Surface else LightCard).padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(12.dp).clip(CircleShape).background(dot))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(statusTitle, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (isDark) White else LightText)
+            Text(statusSub, fontSize = 12.sp, color = if (isDark) Gray60 else LightTextSub)
+        }
+    }
+    if (configured && info != null) {
+        Spacer(Modifier.height(16.dp))
+        val last = state?.fetchTime?.let {
+            val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+            val now = System.currentTimeMillis()
+            val fmt = if (today.format(java.util.Date(it)) == today.format(java.util.Date(now))) "HH:mm" else "d MMM, HH:mm"
+            java.text.SimpleDateFormat(fmt, java.util.Locale("ru")).format(java.util.Date(it))
+        } ?: "—"
+        val exhausted = info.requestsToday >= info.budget
+        val minutes = info.intervalMs / 60_000L
+        val interval = when {
+            exhausted -> "лимит исчерпан — до завтра"
+            minutes <= 1L -> "раз в минуту"
+            else -> "раз в $minutes мин"
+        }
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))) {
+            InfoRow("Последнее обновление", last, isDark)
+            Box(Modifier.fillMaxWidth().height(1.dp).background(divColor))
+            InfoRow("Запросов сегодня", "${info.requestsToday} из ${info.budget}", isDark)
+            Box(Modifier.fillMaxWidth().height(1.dp).background(divColor))
+            InfoRow("Опрос", interval, isDark)
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("Чем больше запросов за день, тем реже опрос: так лимит StarLine не кончается к вечеру.",
+            fontSize = 12.sp, color = if (isDark) Gray60 else LightTextSub)
+    }
+}
+
 // ── Section: Система ─────────────────────────────────────────────────────
+@Composable
+private fun HomeAssistantSection(
+    isDark: Boolean,
+    all: com.vladislav.carlauncher.data.HaState?,
+    selected: List<String>,
+    onLoad: () -> Unit,
+    onSelectedChange: (String, Boolean) -> Unit
+) {
+    val cardBg  = if (isDark) Surface else LightCard
+    val textCol = if (isDark) White else LightText
+    val textSub = if (isDark) Gray60 else LightTextSub
+    val divColor = if (isDark) Divider else LightDivider
+    LaunchedEffect(Unit) { onLoad() }
+
+    SectionTitle("Дом (Home Assistant)", isDark)
+    Spacer(Modifier.height(6.dp))
+    SectionSubtitle("Свет, который показывает виджет «Дом». Сам виджет добавляется в разделе «Виджеты».", isDark)
+    Spacer(Modifier.height(20.dp))
+
+    when {
+        all == null -> Text("Загрузка…", fontSize = 14.sp, color = textSub)
+        !all.ok -> {
+            SettingInfo(Icons.Rounded.CloudOff, "Нет связи с домом", friendlyError(all.error) ?: "Причина неизвестна", isDark)
+            Spacer(Modifier.height(12.dp))
+            // Действие — кнопкой, а не пунктом со стрелкой (аудит 2, #9)
+            TonalButton(Icons.Rounded.Refresh, "Проверить снова", isDark, onLoad)
+        }
+        else -> {
+            Text("Показывать в виджете", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textSub)
+            Spacer(Modifier.height(10.dp))
+            Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cardBg)) {
+                all.lights.forEachIndexed { index, l ->
+                    val checked = l.entityId in selected
+                    Row(modifier = Modifier.fillMaxWidth().clickable { onSelectedChange(l.entityId, !checked) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Icon(haLightIcon(l.entityId), null, tint = if (l.on) IconAmber else textSub, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(l.name, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = textCol)
+                        }
+                        Switch(checked = checked, onCheckedChange = { onSelectedChange(l.entityId, it) },
+                            colors = carSwitchColors(isDark))
+                    }
+                    if (index < all.lights.size - 1) {
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(divColor))
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("Кнопки в виджете идут в том порядке, в каком вы их включили.",
+                fontSize = 12.sp, color = textSub)
+        }
+    }
+}
+
 @Composable
 private fun SystemSettingsSection(isDark: Boolean) {
     val context = LocalContext.current
@@ -1285,6 +1469,13 @@ private fun SystemSettingsSection(isDark: Boolean) {
     Spacer(Modifier.height(6.dp))
     SectionSubtitle("Настройки Android и подключения", isDark)
     Spacer(Modifier.height(20.dp))
+    // Разрешения лаунчера с состоянием — то же, что в первой настройке, но доступно всегда (аудит 2, #29)
+    Text("Разрешения", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = if (isDark) Gray60 else LightTextSub)
+    Spacer(Modifier.height(10.dp))
+    com.vladislav.carlauncher.ui.components.PermissionsList(isDark, if (isDark) Surface else LightCard, Modifier.fillMaxWidth())
+    Spacer(Modifier.height(20.dp))
+    Text("Настройки Android", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = if (isDark) Gray60 else LightTextSub)
+    Spacer(Modifier.height(10.dp))
     SettingLink(Icons.Rounded.Wifi, "Wi-Fi", "Беспроводные сети и точка доступа", isDark) {
         context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
@@ -1391,9 +1582,7 @@ private fun SettingToggle(icon: ImageVector, title: String, subtitle: String, ch
         }
         Spacer(Modifier.width(12.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedThumbColor = White, checkedTrackColor = Accent,
-                uncheckedThumbColor = if (isDark) Gray60 else LightTextSub,
-                uncheckedTrackColor = if (isDark) Gray20 else LightDivider))
+            colors = carSwitchColors(isDark))
     }
 }
 
@@ -1414,7 +1603,7 @@ private fun SettingLink(icon: ImageVector, title: String, subtitle: String, isDa
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = textCol)
             Text(subtitle, fontSize = 12.sp, color = subCol, lineHeight = 15.sp)
         }
-        Icon(Icons.Rounded.ChevronRight, null, tint = if (isDark) Gray40 else LightDivider, modifier = Modifier.size(18.dp))
+        Icon(Icons.Rounded.ChevronRight, null, tint = if (isDark) Gray60 else LightTextSub, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -1435,6 +1624,17 @@ private fun SettingInfo(icon: ImageVector, title: String, subtitle: String, isDa
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = textCol)
             Text(subtitle, fontSize = 12.sp, color = subCol, lineHeight = 15.sp)
         }
+    }
+}
+
+@Composable
+private fun TonalButton(icon: ImageVector, label: String, isDark: Boolean, onClick: () -> Unit) {
+    Row(Modifier.heightIn(min = TouchPrimary).clip(RoundedCornerShape(RadiusInner))
+        .background(Accent.copy(alpha = if (isDark) 0.16f else 0.12f)).clickable(onClick = onClick)
+        .padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = accentText(isDark), modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = accentText(isDark))
     }
 }
 

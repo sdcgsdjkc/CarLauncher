@@ -46,6 +46,10 @@ fun BottomBar(
     onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
     onGoHome: () -> Unit = {},
+    /** Есть куда возвращаться кнопкой «Назад»; на главном без правки — нет, кнопка приглушена (аудит 2, #1) */
+    backEnabled: Boolean = true,
+    /** Сейчас открыт главный экран — только тогда «Домой» подсвечен */
+    homeActive: Boolean = true,
     hideMusic: Boolean = false,
     mediaTitle: String = "Воспроизведение",
     mediaArtist: String = "Нет медиа",
@@ -84,12 +88,12 @@ fun BottomBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // ── Nav buttons ───────────────────────────────────
-                NavBtn(icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                NavBtn(icon = Icons.AutoMirrored.Rounded.ArrowBack, desc = "Назад", enabled = backEnabled,
                     onClick = { (context as? Activity)?.onBackPressed() })
                 Spacer(Modifier.width(4.dp))
-                NavBtn(icon = Icons.Rounded.Home, tint = Accent, onClick = onGoHome)
+                NavBtn(icon = Icons.Rounded.Home, desc = "Домой", tint = if (homeActive) Accent else null, onClick = onGoHome)
                 Spacer(Modifier.width(4.dp))
-                NavBtn(icon = Icons.Rounded.Apps, onClick = onOpenDrawer)
+                NavBtn(icon = Icons.Rounded.Apps, desc = "Все приложения", onClick = onOpenDrawer)
 
                 if (!hideMusic) {
                     BarDivider()
@@ -116,15 +120,15 @@ fun BottomBar(
 
                 // ── Shortcuts ─────────────────────────────────────
                 ShortcutBtn(
-                    icon = Icons.Rounded.Navigation,
+                    icon = Icons.Rounded.Navigation, desc = "2ГИС",
                     tint = Accent,
                     onClick = { launchPackageOrAction(context, "ru.dublgis.dgismobile",
                         Intent(Intent.ACTION_VIEW, android.net.Uri.parse("dgis://"))) }
                 )
                 Spacer(Modifier.width(8.dp))
-                ShortcutBtn(icon = Icons.Rounded.GraphicEq, onClick = onOpenEqualizer)
+                ShortcutBtn(icon = Icons.Rounded.GraphicEq, desc = "Эквалайзер", onClick = onOpenEqualizer)
                 Spacer(Modifier.width(8.dp))
-                ShortcutBtn(icon = Icons.Rounded.Settings, onClick = onOpenSettings)
+                ShortcutBtn(icon = Icons.Rounded.Settings, desc = "Настройки", onClick = onOpenSettings)
 
                 BarDivider()
 
@@ -171,10 +175,12 @@ fun BottomBar(
 // ── BT status with device name ────────────────────────────────────────────
 @Composable
 private fun BtStatus(deviceName: String?, connected: Boolean, isDark: Boolean) {
-    val btColor   = if (connected) Accent else (if (isDark) Gray40 else LightDivider)
+    // Выкл — серый ≥3:1 и перечёркнутый значок (не только цветом), аудит #5
+    val btColor   = if (connected) accentText(isDark) else (if (isDark) Gray60 else LightTextSub)
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Rounded.Bluetooth, null, tint = btColor, modifier = Modifier.size(24.dp))
+        Icon(if (connected) Icons.Rounded.Bluetooth else Icons.Rounded.BluetoothDisabled,
+            if (connected) "Bluetooth подключён" else "Bluetooth не подключён", tint = btColor, modifier = Modifier.size(24.dp))
         if (connected && deviceName != null) {
             Spacer(Modifier.width(4.dp))
             Text(
@@ -239,24 +245,26 @@ private fun MusicPlayer(
         Spacer(Modifier.width(10.dp))
 
         Column(modifier = Modifier.weight(1f).clickable(onClick = onExpand)) {
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = titleCol,
+            // Заглушки «Воспроизведение»/«Нет медиа» → понятный текст (аудит 2, #12)
+            Text(com.vladislav.carlauncher.ui.mediaTitleText(title), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = titleCol,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(artist, fontSize = 14.sp, fontWeight = FontWeight.Light, color = subCol,
+            Text(com.vladislav.carlauncher.ui.mediaArtistText(title, artist), fontSize = 14.sp, fontWeight = FontWeight.Light, color = subCol,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
 
         Spacer(Modifier.width(6.dp))
 
         // Transport controls
-        CircleIconBtn(icon = Icons.Rounded.SkipPrevious, onClick = onSkipPrevious)
-        Spacer(Modifier.width(6.dp))
+        CircleIconBtn(icon = Icons.Rounded.SkipPrevious, desc = "Предыдущий трек", onClick = onSkipPrevious)
+        Spacer(Modifier.width(8.dp))
         CircleIconBtn(
             icon = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+            desc = if (playing) "Пауза" else "Воспроизвести",
             primary = true,
             onClick = onPlayPause
         )
-        Spacer(Modifier.width(6.dp))
-        CircleIconBtn(icon = Icons.Rounded.SkipNext, onClick = onSkipNext)
+        Spacer(Modifier.width(8.dp))
+        CircleIconBtn(icon = Icons.Rounded.SkipNext, desc = "Следующий трек", onClick = onSkipNext)
     }
 }
 
@@ -290,7 +298,7 @@ private fun clockStr(): String {
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 @Composable
-private fun NavBtn(icon: ImageVector, tint: Color? = null, onClick: () -> Unit) {
+private fun NavBtn(icon: ImageVector, desc: String, tint: Color? = null, enabled: Boolean = true, onClick: () -> Unit) {
     val dark = LocalBarDark.current
     val defaultTint = if (dark) Gray60 else LightTextSub
     val src = remember { MutableInteractionSource() }
@@ -298,18 +306,18 @@ private fun NavBtn(icon: ImageVector, tint: Color? = null, onClick: () -> Unit) 
     val s by animateFloatAsState(if (pressed) 0.82f else 1f, tween(100), label = "s")
 
     Box(
-        modifier = Modifier.size(62.dp).graphicsLayer { scaleX = s; scaleY = s }.clip(CircleShape)
-            .clickable(interactionSource = src, indication = null, onClick = onClick),
+        modifier = Modifier.size(62.dp).graphicsLayer { scaleX = s; scaleY = s; alpha = if (enabled) 1f else 0.3f }.clip(CircleShape)
+            .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, null,
+        Icon(icon, desc,
             tint = if (pressed) (if (dark) White else LightText) else (tint ?: defaultTint),
             modifier = Modifier.size(36.dp))
     }
 }
 
 @Composable
-private fun ShortcutBtn(icon: ImageVector, tint: Color? = null, onClick: () -> Unit) {
+private fun ShortcutBtn(icon: ImageVector, desc: String, tint: Color? = null, onClick: () -> Unit) {
     val dark     = LocalBarDark.current
     val normBg   = if (dark) Color(0xFF1C1F3C) else Color(0xFFE9E9F1)
     val pressBg  = if (dark) Color(0xFF2A2E55) else LightPress
@@ -324,14 +332,14 @@ private fun ShortcutBtn(icon: ImageVector, tint: Color? = null, onClick: () -> U
             .clickable(interactionSource = src, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, null,
+        Icon(icon, desc,
             tint = if (pressed) (if (dark) White else LightText) else (tint ?: defTint),
             modifier = Modifier.size(30.dp))
     }
 }
 
 @Composable
-private fun CircleIconBtn(icon: ImageVector, primary: Boolean = false, onClick: () -> Unit) {
+private fun CircleIconBtn(icon: ImageVector, desc: String, primary: Boolean = false, onClick: () -> Unit) {
     val dark = LocalBarDark.current
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
@@ -345,7 +353,7 @@ private fun CircleIconBtn(icon: ImageVector, primary: Boolean = false, onClick: 
             .clickable(interactionSource = src, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, null, tint = if (primary || dark) White else LightText,
+        Icon(icon, desc, tint = if (primary || dark) White else LightText,
             modifier = Modifier.size(if (primary) 32.dp else 28.dp))
     }
 }

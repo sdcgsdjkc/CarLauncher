@@ -90,7 +90,7 @@ fun AppPickerOverlay(
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, null, tint = labelCol, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Close, "Закрыть", tint = labelCol, modifier = Modifier.size(24.dp))
                     }
                 }
 
@@ -148,37 +148,36 @@ private fun PickerSearchBar(
     modifier: Modifier = Modifier
 ) {
     val bg      = if (isDark) Color(0xFF1A1A30) else Color(0xFFEEEEF5)
-    val iconCol = if (isDark) Gray40 else LightTextSub
-    val hintCol = if (isDark) Gray40 else LightDivider
+    val iconCol = if (isDark) Gray60 else LightTextSub
+    val hintCol = if (isDark) Gray60 else LightTextSub
     val textCol = if (isDark) White else LightText
 
     Row(
         modifier = modifier
-            .height(36.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .height(48.dp)
+            .clip(RoundedCornerShape(RadiusInner))
             .background(bg)
-            .padding(horizontal = 10.dp),
+            .padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(Icons.Rounded.Search, null, tint = iconCol, modifier = Modifier.size(15.dp))
-        Spacer(Modifier.width(6.dp))
+        Icon(Icons.Rounded.Search, null, tint = iconCol, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
         Box(Modifier.weight(1f)) {
-            if (query.isEmpty()) Text("Поиск…", color = hintCol, fontSize = 12.sp)
+            if (query.isEmpty()) Text("Поиск…", color = hintCol, fontSize = 15.sp)
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
-                textStyle = TextStyle(color = textCol, fontSize = 12.sp),
+                textStyle = TextStyle(color = textCol, fontSize = 15.sp),
                 cursorBrush = SolidColor(Accent),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
         }
         if (query.isNotEmpty()) {
-            Icon(
-                Icons.Rounded.Close, null,
-                tint = iconCol,
-                modifier = Modifier.size(13.dp).clickable { onQueryChange("") }
-            )
+            Box(Modifier.size(48.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable { onQueryChange("") },
+                contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Close, "Очистить поиск", tint = iconCol, modifier = Modifier.size(20.dp))
+            }
         }
     }
 }

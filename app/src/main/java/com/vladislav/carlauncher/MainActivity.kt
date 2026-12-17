@@ -183,6 +183,7 @@ private fun LauncherRoot(viewModel: HomeViewModel, isDark: Boolean) {
     val thermometers    by viewModel.thermometers.collectAsState()
     val bleScanning     by viewModel.bleScanning.collectAsState()
     val bleFoundDevices by viewModel.bleFoundDevices.collectAsState()
+    val starlineState   by viewModel.starline.collectAsState()
 
     var currentScreen       by remember { mutableStateOf(Screen.HOME) }
     var showDrawer          by remember { mutableStateOf(false) }
@@ -190,6 +191,15 @@ private fun LauncherRoot(viewModel: HomeViewModel, isDark: Boolean) {
     var mediaWidgetOnScreen by remember { mutableStateOf(false) }
     var showFullscreenPlayer by remember { mutableStateOf(false) }
     var showEqualizer by remember { mutableStateOf(false) }
+    // Переход в нужный раздел настроек из виджетов и режима правки (аудит 2, #25, #27)
+    var settingsSection by remember { mutableStateOf(0) }
+    var settingsFocusWidget by remember { mutableStateOf(-1) }
+    var settingsFocusAdd by remember { mutableStateOf(false) }
+    var homeHasBackTarget by remember { mutableStateOf(false) }
+    val openSettings: (Int, Int, Boolean) -> Unit = { section, widget, add ->
+        settingsSection = section; settingsFocusWidget = widget; settingsFocusAdd = add
+        currentScreen = Screen.SETTINGS
+    }
     val openEq: () -> Unit = { if (!openExternalEqualizer(context, eqApp)) showEqualizer = true }
     var showSetup by remember { mutableStateOf(false) }
     // Кнопка «Домой» (на панели магнитолы или на экране): закрыть всё открытое
@@ -335,10 +345,21 @@ private fun LauncherRoot(viewModel: HomeViewModel, isDark: Boolean) {
                                 onWallpaperPosYChange = viewModel::setWallpaperPosY,
                                 snowEnabled        = viewModel.weatherFx.collectAsState().value,
                                 onSnowChange       = viewModel::setWeatherFx,
+                                haAllLights        = viewModel.haAllLights.collectAsState().value,
+                                haSelected         = viewModel.haEntities.collectAsState().value,
+                                onHaLoadLights     = viewModel::loadHaAllLights,
+                                onHaSelectedChange = viewModel::setHaEntitySelected,
+                                starline           = starlineState,
+                                starlineInfo       = remember(starlineState) { viewModel.starlineStatusInfo() },
+                                startSection       = settingsSection,
+                                focusWidget        = settingsFocusWidget,
+                                focusAddWidget     = settingsFocusAdd,
                                 onDismiss          = { currentScreen = Screen.HOME }
                             )
                         }
                         Screen.HOME -> {
+                            // Снимок списка виджетов до удаления — для «Отменить» (аудит #4)
+                            var widgetsBeforeRemove by remember { mutableStateOf<List<com.vladislav.carlauncher.data.HomeWidgetConfig>?>(null) }
                             HomeScreen(
                                 widgets        = homeWidgets,
                                 pinnedApps     = pinnedApps,
@@ -362,7 +383,9 @@ private fun LauncherRoot(viewModel: HomeViewModel, isDark: Boolean) {
                                 obdState       = obdState,
                                 obdData        = { obdDataState.value },
                                 thermometers   = thermometers,
-                                starline       = viewModel.starline.collectAsState().value,
+                                starline       = starlineState,
+                                ha             = viewModel.ha.collectAsState().value,
+                                onHaToggle     = viewModel::toggleHaLight,
                                 allApps        = allApps,
                                 onAppClick     = { pkg -> viewModel.launchApp(pkg) },
                                 onOpenDrawer   = { showDrawer = true },
@@ -371,7 +394,8 @@ private fun LauncherRoot(viewModel: HomeViewModel, isDark: Boolean) {
                                 onSwapSlots    = { from, to -> viewModel.swapPinnedSlots(from, to) },
                                 onSwipeDown    = {},
                                 onMoveWidget   = { from, to -> viewModel.swapWidgets(from, to) },
-                                onRemoveWidget = { idx -> viewModel.removeWidgetAt(idx) },
+                                onRemoveWidget = { idx -> widgetsBeforeRemove = viewModel.homeWidgets.value; viewModel.removeWidgetAt(idx) },
+                                onUndoRemove   = { widgetsBeforeRemove?.let { viewModel.setHomeWidgets(it) }; widgetsBeforeRemove = null },
                                 onMediaWidgetVisible = { mediaWidgetOnScreen = it },
                                 onPlayPause = { viewModel.playPause() },
                                 onSkipNext  = { viewModel.skipToNext() },
@@ -379,6 +403,9 @@ private fun LauncherRoot(viewModel: HomeViewModel, isDark: Boolean) {
                                 onWakeBt    = { viewModel.wakeBtApp() },
                                 homeSignal = homeSignal,
                                 onOpenFullscreenPlayer = { showFullscreenPlayer = true },
+                                onOpenSettings = openSettings,
+                                onRestoreSlot  = { idx, pkg -> viewModel.setPinnedSlot(idx, pkg) },
+                                onBackTargetChange = { homeHasBackTarget = it },
                             )
                         }
                     }
@@ -390,8 +417,10 @@ private fun LauncherRoot(viewModel: HomeViewModel, isDark: Boolean) {
                 onOpenDrawer   = { showDrawer = true },
                 onGoHome       = { viewModel.onHomePressed() },
                 onOpenSettings = {
-                    currentScreen = if (currentScreen == Screen.SETTINGS) Screen.HOME else Screen.SETTINGS
+                    if (currentScreen == Screen.SETTINGS) currentScreen = Screen.HOME else openSettings(0, -1, false)
                 },
+                homeActive     = currentScreen == Screen.HOME && !showDrawer && pickingSlotIdx == null,
+                backEnabled    = !(currentScreen == Screen.HOME && !showDrawer && pickingSlotIdx == null) || homeHasBackTarget,
                 hideMusic      = currentScreen == Screen.HOME && mediaWidgetOnScreen,
                 mediaTitle     = mediaTitle,
                 mediaArtist    = mediaArtist,
@@ -401,7 +430,7 @@ private fun LauncherRoot(viewModel: HomeViewModel, isDark: Boolean) {
                 btConnected    = btConnected,
                 obdData        = { obdDataState.value },
                 obdConnected   = obdState == com.vladislav.carlauncher.data.Obd2State.CONNECTED,
-                starline       = viewModel.starline.collectAsState().value,
+                starline       = starlineState,
                 wifiConnected  = wifiConnected,
                 internetOnline = internetOnline,
                 onCellular     = onCellular,
@@ -420,7 +449,22 @@ private fun LauncherRoot(viewModel: HomeViewModel, isDark: Boolean) {
                 isDark     = isDark,
                 iconSizeMode = drawerIconSize,
                 onAppClick = { pkg -> viewModel.launchApp(pkg) },
-                onDismiss  = { showDrawer = false }
+                onDismiss  = { showDrawer = false },
+                // Долгое нажатие в списке приложений (аудит 2, #31)
+                onAddToHome = { pkg ->
+                    viewModel.setHomeWidgets(viewModel.homeWidgets.value +
+                        com.vladislav.carlauncher.data.HomeWidgetConfig(com.vladislav.carlauncher.data.WidgetType.APP, extra = pkg))
+                    "Добавлено на главный экран"
+                },
+                onAddToQuick = { pkg ->
+                    val slots = pinnedApps
+                    val free = slots.indexOfFirst { it == null }
+                    when {
+                        slots.any { it?.packageName == pkg } -> "Уже есть в виджете «Приложения»"
+                        free < 0 -> "Свободных мест нет — уберите иконку в виджете «Приложения»"
+                        else -> { viewModel.setPinnedSlot(free, pkg); "Добавлено в виджет «Приложения»" }
+                    }
+                }
             )
         }
 
@@ -501,19 +545,6 @@ private fun LauncherRoot(viewModel: HomeViewModel, isDark: Boolean) {
 // ═══════════════════════════════════════════════════════════════════════════
 @Composable
 internal fun SetupOverlay(isDark: Boolean, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-
-    // Re-evaluate on every recomposition (onResume triggers ViewModel state → recompose)
-    val nlsEnabled = Settings.Secure.getString(
-        context.contentResolver, "enabled_notification_listeners"
-    )?.contains(context.packageName) == true
-
-    val canWrite = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
-        Settings.System.canWrite(context) else true
-
-    val hasLocation = ContextCompat.checkSelfPermission(
-        context, Manifest.permission.ACCESS_FINE_LOCATION
-    ) == PackageManager.PERMISSION_GRANTED
 
     val bg = if (isDark) Color(0xFF0C0C1A) else Color.White
     val cardBg = if (isDark) Color(0xFF151530) else Color(0xFFF2F2F8)
@@ -545,82 +576,17 @@ internal fun SetupOverlay(isDark: Boolean, onDismiss: () -> Unit) {
             Text("Настройка CarLauncher",
                 fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textCol)
             Spacer(Modifier.height(4.dp))
-            Text("Выдайте разрешения для полной работы",
-                fontSize = 12.sp, color = subCol, textAlign = TextAlign.Center)
+            Text("Разрешите доступ — так заработают музыка, скорость и погода",
+                fontSize = 13.sp, color = subCol, textAlign = TextAlign.Center)
 
             Spacer(Modifier.height(16.dp))
 
-            // ── Permission items ──
-            PermissionItem(
-                title = "Доступ к уведомлениям",
-                desc = "Управление музыкой, треки",
-                granted = nlsEnabled,
-                isDark = isDark
-            ) {
-                try {
-                    context.startActivity(
-                        Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                } catch (_: Exception) {}
-            }
+            // ── Разрешения: каждая строка сразу открывает нужный запрос (аудит 2, #29) ──
+            com.vladislav.carlauncher.ui.components.PermissionsList(isDark, cardBg, Modifier.fillMaxWidth())
 
             Spacer(Modifier.height(10.dp))
-
-            PermissionItem(
-                title = "Изменение настроек",
-                desc = "Яркость экрана в шторке",
-                granted = canWrite,
-                isDark = isDark
-            ) {
-                try {
-                    context.startActivity(
-                        Intent(
-                            Settings.ACTION_MANAGE_WRITE_SETTINGS,
-                            Uri.parse("package:${context.packageName}")
-                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                } catch (_: Exception) {}
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            PermissionItem(
-                title = "Геолокация",
-                desc = "Скорость GPS и погода",
-                granted = hasLocation,
-                isDark = isDark
-            ) {
-                // Will be requested after setup closes
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            // ── Default launcher tip ──
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(cardBg)
-                    .padding(14.dp)
-            ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Home, null, tint = Accent,
-                            modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Лаунчер по умолчанию",
-                            fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textCol)
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Нажмите HOME и выберите CarLauncher.\n" +
-                        "Или: Factory Settings \u2192 Launcher App (8086)",
-                        fontSize = 11.sp, color = subCol, lineHeight = 16.sp
-                    )
-                }
-            }
-
+            Text("Изменить позже: Настройки → Система → Разрешения",
+                fontSize = 12.sp, color = subCol, textAlign = TextAlign.Center)
             Spacer(Modifier.height(18.dp))
 
             // ── Done button ──
@@ -636,44 +602,6 @@ internal fun SetupOverlay(isDark: Boolean, onDismiss: () -> Unit) {
                 Text("Готово", fontSize = 16.sp, fontWeight = FontWeight.Bold,
                     color = Color.White)
             }
-        }
-    }
-}
-
-@Composable
-private fun PermissionItem(
-    title: String,
-    desc: String,
-    granted: Boolean,
-    isDark: Boolean,
-    onRequest: () -> Unit
-) {
-    val cardBg = if (isDark) Color(0xFF151530) else Color(0xFFF2F2F8)
-    val textCol = if (isDark) White else LightText
-    val subCol = if (isDark) Gray60 else LightTextSub
-
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(cardBg)
-            .clickable(enabled = !granted, onClick = onRequest)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            if (granted) Icons.Rounded.CheckCircle else Icons.Rounded.Error,
-            null,
-            tint = if (granted) Color(0xFF4CAF50) else Accent,
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = textCol)
-            Text(desc, fontSize = 11.sp, color = subCol)
-        }
-        if (!granted) {
-            Text("Открыть", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Accent)
         }
     }
 }

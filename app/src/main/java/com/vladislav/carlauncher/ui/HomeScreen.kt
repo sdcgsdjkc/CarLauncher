@@ -44,6 +44,8 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.vladislav.carlauncher.R
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -61,6 +63,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import java.util.Calendar
 
 // ── Grid placement ──────────────────────────────────────────────────────
@@ -221,7 +224,7 @@ private fun WidgetPanel(
     glow: Color? = null,
     content: @Composable (w: Dp, h: Dp) -> Unit
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(RadiusCard)
     val lite = LocalLiteMode.current
     val glowOn = glow != null && lite == 0
     // Полупрозрачные карточки (~85%): обои мягко просвечивают, текст читается так же
@@ -275,12 +278,47 @@ private fun WidgetHeader(
     }
 }
 
-/** Маленькая «пилюля» (источник данных, статус). */
+/**
+ * Маленькая «пилюля» (источник данных, статус). Аудит UI/UX: 12 sp (было 10), всегда ПРОПИСНЫМИ,
+ * в светлой теме текст затемнён — на бледной подложке исходный цвет давал 1.8–2.7:1.
+ */
 @Composable
 private fun Chip(text: String, color: Color) {
-    Box(Modifier.clip(RoundedCornerShape(8.dp)).background(color.copy(alpha = 0.16f))
-        .padding(horizontal = 7.dp, vertical = 2.dp)) {
-        Text(text, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = color, letterSpacing = 0.5.sp)
+    val dark = androidx.compose.material3.MaterialTheme.colorScheme.background.luminance() < 0.5f
+    Box(Modifier.clip(RoundedCornerShape(RadiusChip)).background(color.copy(alpha = if (dark) 0.16f else 0.14f))
+        .padding(horizontal = 8.dp, vertical = 4.dp)) {
+        Text(text.uppercase(java.util.Locale("ru")), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            color = warnText(color, dark), letterSpacing = 0.4.sp, maxLines = 1, lineHeight = 14.sp)
+    }
+}
+
+/** Единое состояние «нет данных / нет связи / не настроено» (аудит #9): значок + одна строка 14 sp по центру. */
+@Composable
+private fun WidgetMessage(text: String, isDark: Boolean, icon: ImageVector, modifier: Modifier = Modifier,
+                          color: Color? = null, onClick: (() -> Unit)? = null) {
+    val c = color ?: if (isDark) Gray60 else LightTextSub
+    // С onClick — вся плашка ведёт в нужный раздел настроек, внизу подпись-ссылка (аудит 2, #25)
+    Column(modifier.clip(RoundedCornerShape(RadiusInner))
+        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        .padding(horizontal = 6.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, tint = c, modifier = Modifier.size(28.dp))
+        Spacer(Modifier.height(8.dp))
+        Text(text, fontSize = 14.sp, color = c, textAlign = TextAlign.Center, lineHeight = 18.sp)
+        if (onClick != null) {
+            Spacer(Modifier.height(4.dp))
+            Text("Открыть настройки", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = accentText(isDark),
+                maxLines = 1, modifier = Modifier.heightIn(min = 24.dp))
+        }
+    }
+}
+
+/** Текст ошибки для WidgetMessage: если он повторяет чип «НЕТ СВЯЗИ», показываем, что будет дальше. */
+private fun offlineText(error: String?): String {
+    val e = friendlyError(error)
+    return when {
+        e.isNullOrBlank() -> "Нет данных"
+        e.contains("нет связи", ignoreCase = true) -> "Обновится, когда появится связь"
+        else -> e
     }
 }
 
@@ -313,6 +351,8 @@ fun HomeScreen(
     obdData: () -> Obd2Data,
     thermometers: List<BleThermometer>,
     starline: com.vladislav.carlauncher.data.StarlineState? = null,
+    ha: com.vladislav.carlauncher.data.HaState? = null,
+    onHaToggle: (String) -> Unit = {},
     allApps: List<AppInfo>,
     onAppClick: (String) -> Unit,
     onOpenDrawer: () -> Unit,
@@ -322,6 +362,8 @@ fun HomeScreen(
     onSwipeDown: () -> Unit,
     onMoveWidget: (Int, Int) -> Unit = { _, _ -> },
     onRemoveWidget: (Int) -> Unit = {},
+    /** «Отменить» после удаления виджета: вернуть список как был. */
+    onUndoRemove: () -> Unit = {},
     onMediaWidgetVisible: (Boolean) -> Unit = {},
     onPlayPause: () -> Unit = {},
     onSkipNext: () -> Unit = {},
@@ -330,6 +372,12 @@ fun HomeScreen(
     onOpenFullscreenPlayer: () -> Unit = {},
     /** Меняется при нажатии «Домой»: выйти из редактирования и вернуться на первую страницу */
     homeSignal: Int = 0,
+    /** Открыть настройки: раздел (SettingsSection.*), какой виджет раскрыть, прокрутить к «Добавить виджет». */
+    onOpenSettings: (section: Int, focusWidget: Int, focusAdd: Boolean) -> Unit = { _, _, _ -> },
+    /** «Отменить» после «Убрать из слота»: вернуть приложение в слот. */
+    onRestoreSlot: (Int, String) -> Unit = { _, _ -> },
+    /** Есть ли на главном что закрывать кнопкой «Назад» (режим правки) — для подсветки кнопки на панели. */
+    onBackTargetChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val pages = remember(widgets) { placeWidgetsPages(widgets) }
@@ -347,11 +395,19 @@ fun HomeScreen(
     var editMode by remember { mutableStateOf(false) }
     // Selected widget index (in the flat widgets list) for swap
     var selectedIdx by remember { mutableStateOf(-1) }
+    // Плашка «… · Отменить» (~5 с) — удаление одним тапом обратимо (аудит #4, аудит 2 #5)
+    var undo by remember { mutableStateOf<com.vladislav.carlauncher.ui.components.UndoAction?>(null) }
+    // Режим перестановки иконок в виджете «Приложения» (долгое нажатие на иконку) — поднят сюда,
+    // чтобы показать подсказку сверху и закрывать его кнопкой «Назад» (аудит 2, #28)
+    var slotSwapIdx by remember { mutableStateOf(-1) }
     // Аппаратная/экранная «Назад» выходит из режима редактирования
     androidx.activity.compose.BackHandler(enabled = editMode) { editMode = false; selectedIdx = -1 }
+    androidx.activity.compose.BackHandler(enabled = slotSwapIdx >= 0 && !editMode) { slotSwapIdx = -1 }
+    val hasBackTarget = editMode || slotSwapIdx >= 0
+    LaunchedEffect(hasBackTarget) { onBackTargetChange(hasBackTarget) }
     LaunchedEffect(homeSignal) {
         if (homeSignal != 0) {
-            editMode = false; selectedIdx = -1
+            editMode = false; selectedIdx = -1; slotSwapIdx = -1
             if (pagerState.currentPage != 0) pagerState.animateScrollToPage(0)
         }
     }
@@ -381,7 +437,10 @@ fun HomeScreen(
             modifier = Modifier.fillMaxSize(),
             userScrollEnabled = !editMode
         ) { pageIndex ->
-            BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(8.dp)) {
+            // В режиме правки сверху освобождаем полосу под подсказку и «Готово» — они больше не закрывают виджеты
+            BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(8.dp)
+                .padding(top = if (editMode || slotSwapIdx >= 0) 56.dp else 0.dp,
+                    bottom = if (pages.size > 1) 10.dp else 0.dp)) {
                 val gap = 6.dp
                 val cellW = (maxWidth - gap * 3) / 4
                 val cellH = (maxHeight - gap) / 2
@@ -412,6 +471,7 @@ fun HomeScreen(
                                     if (!editMode) {
                                         editMode = true
                                         selectedIdx = -1
+                                        slotSwapIdx = -1
                                     }
                                 }
                             )
@@ -422,12 +482,12 @@ fun HomeScreen(
                                 .fillMaxSize()
                                 .then(
                                     if (editMode && isSelected)
-                                        Modifier.border(2.dp, Accent, RoundedCornerShape(18.dp))
+                                        Modifier.border(2.dp, Accent, RoundedCornerShape(RadiusCard))
                                     else if (editMode)
                                         Modifier.border(
                                             1.dp,
                                             (if (isDark) Gray40 else LightDivider).copy(alpha = 0.5f),
-                                            RoundedCornerShape(18.dp)
+                                            RoundedCornerShape(RadiusCard)
                                         )
                                     else Modifier
                                 )
@@ -437,22 +497,32 @@ fun HomeScreen(
                             when (p.config.type) {
                                 WidgetType.SPEED   -> SpeedWidgetLive(obdState, obdData, gpsSpeedKmh, isDark, shape, wMod)
                                 WidgetType.WEATHER -> WeatherWidget(weatherInfo, isDark, shape, wMod)
-                                WidgetType.APPS    -> AppsWidget(pinnedApps, isLoading, isDark, showLabels, onAppClick, onSlotLongPress, onSlotTap, onSwapSlots, shape, wMod)
+                                WidgetType.APPS    -> AppsWidget(pinnedApps, isLoading, isDark, showLabels, onAppClick,
+                                    onSlotRemove = { i ->
+                                        val pkg = pinnedApps.getOrNull(i)?.packageName
+                                        onSlotLongPress(i)
+                                        if (pkg != null) undo = com.vladislav.carlauncher.ui.components.UndoAction("Иконка убрана") { onRestoreSlot(i, pkg) }
+                                    },
+                                    onSlotTap, onSwapSlots, slotSwapIdx, { slotSwapIdx = it }, shape, wMod)
                                 WidgetType.MEDIA   -> MediaWidget(mediaTitle, mediaArtist, mediaArtwork, mediaPlaying, mediaPositionMs, mediaDurationMs, isDark, shape, onPlayPause, onSkipNext, onSkipPrev, onWakeBt, onOpenFullscreenPlayer, wMod)
                                 WidgetType.CLOCK   -> ClockWidget(isDark, shape, wMod)
                                 WidgetType.APP     -> AppShortcutWidget(p.config.extra, isDark, allApps, onAppClick, shape, wMod)
                                 WidgetType.NAV     -> NavWidget(gpsBearing, isDark, shape, wMod)
                                 WidgetType.SYSTEM  -> SystemWidget(batteryLevel, batteryTemp, ramUsedMb, ramTotalMb, cpuTemp, isDark, shape, wMod)
-                                WidgetType.OBD     -> ObdWidget(obdState, obdData, isDark, shape, wMod)
-                                WidgetType.THERMOMETER -> ThermometerWidget(thermometers, isDark, shape, wMod)
-                                WidgetType.STARLINE -> StarlineWidget(starline, isDark, shape, wMod)
+                                WidgetType.OBD     -> ObdWidget(obdState, obdData, isDark, shape, wMod) { onOpenSettings(SettingsSection.OBD, -1, false) }
+                                WidgetType.THERMOMETER -> ThermometerWidget(thermometers, isDark, shape, wMod) { onOpenSettings(SettingsSection.THERMOMETER, -1, false) }
+                                WidgetType.STARLINE -> StarlineWidget(starline, isDark, shape, wMod) { onOpenSettings(SettingsSection.STARLINE, -1, false) }
+                                WidgetType.HOME_ASSISTANT -> HomeAssistantWidget(ha, isDark, shape, onHaToggle, wMod) { onOpenSettings(SettingsSection.HOME_ASSISTANT, -1, false) }
+                                WidgetType.CAR -> CarWidget(starline, isDark, shape, wMod) { onOpenSettings(SettingsSection.STARLINE, -1, false) }
                             }
 
-                            // Edit mode: intercept all internal touches
+                            // Edit mode: intercept all internal touches (лёгкая статичная вуаль — содержимое неактивно)
                             if (editMode) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
+                                        .clip(RoundedCornerShape(RadiusCard))
+                                        .background(Color.Black.copy(alpha = if (isDark) 0.25f else 0.06f))
                                         .clickable {
                                             if (flatIdx >= 0) {
                                                 if (selectedIdx >= 0 && selectedIdx != flatIdx) {
@@ -469,39 +539,38 @@ fun HomeScreen(
                             }
                         }
 
-                        // Edit mode overlay: delete button (outside the border)
+                        // Edit mode overlay: название виджета + кнопка «Убрать» внизу по центру.
+                        // Раньше крестик 36 dp сидел в углу и закрывал чипы заголовка (аудит #4).
+                        // 52 dp × масштаб 0.93 ≈ 48 dp на экране.
                         if (editMode && flatIdx >= 0) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFFFF3B30))
-                                    .clickable {
-                                        onRemoveWidget(flatIdx)
-                                        selectedIdx = -1
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Rounded.Close, null, tint = White,
-                                    modifier = Modifier.size(20.dp))
-                            }
-
-                            // Widget type label
-                            Box(
+                            Row(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
-                                    .padding(bottom = 6.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.Black.copy(alpha = 0.6f))
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    .padding(bottom = 10.dp)
+                                    .clip(RoundedCornerShape(RadiusCard))
+                                    .background(Color.Black.copy(alpha = 0.7f))
+                                    .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    p.config.type.label(),
-                                    fontSize = 10.sp,
-                                    color = White,
-                                    fontWeight = FontWeight.Medium
-                                )
+                                Text(p.config.type.label(), fontSize = 13.sp, color = White,
+                                    fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = w * 0.5f))
+                                Spacer(Modifier.width(10.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(52.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFFF3B30))
+                                        .clickable {
+                                            onRemoveWidget(flatIdx)
+                                            selectedIdx = -1
+                                            undo = com.vladislav.carlauncher.ui.components.UndoAction("Виджет удалён") { onUndoRemove() }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Rounded.Close, "Убрать виджет", tint = White,
+                                        modifier = Modifier.size(26.dp))
+                                }
                             }
                         }
                     }
@@ -509,52 +578,82 @@ fun HomeScreen(
             }
         }
 
-        // Edit mode controls
+        // Edit mode controls — полоса сверху: подсказка слева, действия справа (аудит 2, #27)
         if (editMode) {
-            // "Done" button
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 8.dp, end = 12.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Accent)
-                    .clickable {
-                        editMode = false
-                        selectedIdx = -1
-                    }
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            Row(
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Готово", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    color = White)
-            }
-
-            // Hint text
-            if (selectedIdx < 0) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(top = 10.dp, start = 12.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Text("Нажмите виджет для перемещения",
-                        fontSize = 11.sp, color = White.copy(alpha = 0.8f))
+                StripButton("Виджет", Icons.Rounded.Add, isDark, primary = false) {
+                    onOpenSettings(SettingsSection.HOMESCREEN, -1, true)
                 }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(top = 10.dp, start = 12.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Accent.copy(alpha = 0.7f))
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Text("Нажмите второй виджет для замены",
-                        fontSize = 11.sp, color = White)
+                StripButton("Размер", Icons.Rounded.AspectRatio, isDark, primary = false, enabled = selectedIdx >= 0) {
+                    onOpenSettings(SettingsSection.HOMESCREEN, selectedIdx, false)
+                }
+                StripButton("Готово", null, isDark, primary = true) { editMode = false; selectedIdx = -1 }
+            }
+            StripHint(
+                if (selectedIdx < 0) "Выберите виджет, затем второй — они поменяются местами"
+                else "Нажмите второй виджет — они поменяются местами",
+                highlighted = selectedIdx >= 0, modifier = Modifier.align(Alignment.TopStart)
+            )
+        } else if (slotSwapIdx >= 0) {
+            // Перестановка иконок: та же полоса, что в режиме правки (аудит 2, #28)
+            StripButton("Готово", null, isDark, primary = true,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 12.dp)) { slotSwapIdx = -1 }
+            StripHint("Нажмите другую иконку — они поменяются местами. ✕ — убрать иконку",
+                highlighted = true, modifier = Modifier.align(Alignment.TopStart))
+        }
+
+        // Точки страниц — статичные, только если страниц больше одной (аудит 2, #26)
+        if (pages.size > 1 && !editMode) {
+            Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                val cur = pagerState.currentPage
+                val off = if (isDark) Color.White.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.25f)
+                repeat(pages.size) { i ->
+                    Box(Modifier.size(width = if (i == cur) 18.dp else 7.dp, height = 7.dp)
+                        .clip(CircleShape).background(if (i == cur) Accent else off))
                 }
             }
         }
+
+        // Плашка «Отменить» после удаления
+        com.vladislav.carlauncher.ui.components.UndoBar(undo, isDark, onDone = { undo = null },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
+    }
+}
+
+@Composable
+private fun StripHint(text: String, highlighted: Boolean, modifier: Modifier) {
+    Box(
+        modifier = modifier.padding(top = 10.dp, start = 12.dp)
+            .clip(RoundedCornerShape(RadiusInner))
+            .background(if (highlighted) Accent else Color.Black.copy(alpha = 0.6f))
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Text(text, fontSize = 14.sp, color = White)
+    }
+}
+
+@Composable
+private fun StripButton(label: String, icon: ImageVector?, isDark: Boolean, primary: Boolean, enabled: Boolean = true,
+                        modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val bg = if (primary) Accent else Color.Black.copy(alpha = 0.6f)
+    Row(
+        modifier = modifier.heightIn(min = TouchMin)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .clip(RoundedCornerShape(RadiusInner)).background(bg)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = if (primary) 24.dp else 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Icon(icon, null, tint = White, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = White)
     }
 }
 
@@ -644,9 +743,9 @@ private fun WeatherWidget(info: WeatherInfo?, isDark: Boolean, shape: WidgetShap
         val textSub = if (isDark) Gray60 else LightTextSub
         WidgetPanel(modifier, isDark) { _, _ ->
             Column(Modifier.fillMaxSize()) {
-                WidgetHeader(Icons.Rounded.Cloud, "Погода", isDark)
+                WidgetHeader(Icons.Rounded.Place, "Погода", isDark)
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    Text("Ждём GPS и интернет…", fontSize = 13.sp, color = textSub, textAlign = TextAlign.Center)
+                    WidgetMessage("Ждём GPS и интернет…", isDark, Icons.Rounded.CloudSync)
                 }
             }
         }
@@ -716,11 +815,11 @@ private fun WeatherWidget(info: WeatherInfo?, isDark: Boolean, shape: WidgetShap
 @Composable
 private fun AppsWidget(
     pinnedApps: List<AppInfo?>, isLoading: Boolean, isDark: Boolean, showLabels: Boolean,
-    onAppClick: (String) -> Unit, onSlotLongPress: (Int) -> Unit, onSlotTap: (Int) -> Unit,
+    onAppClick: (String) -> Unit, onSlotRemove: (Int) -> Unit, onSlotTap: (Int) -> Unit,
     onSwapSlots: (Int, Int) -> Unit,
+    swapIdx: Int, setSwapIdx: (Int) -> Unit,
     shape: WidgetShape, modifier: Modifier
 ) {
-    var swapIdx by remember { mutableStateOf(-1) }
 
     WidgetPanel(modifier, isDark) { w, hFull ->
         val h = hFull - 26.dp   // место под заголовок
@@ -764,7 +863,7 @@ private fun AppsWidget(
                                     if (app != null) {
                                         Box(
                                             modifier = if (isSwapSelected) Modifier
-                                                .border(2.dp, Accent, RoundedCornerShape(14.dp))
+                                                .border(2.dp, Accent, RoundedCornerShape(RadiusInner))
                                                 .padding(1.dp)
                                             else Modifier
                                         ) {
@@ -775,15 +874,15 @@ private fun AppsWidget(
                                                 onClick = {
                                                     if (swapIdx >= 0 && swapIdx != i) {
                                                         onSwapSlots(swapIdx, i)
-                                                        swapIdx = -1
+                                                        setSwapIdx(-1)
                                                     } else if (swapIdx == i) {
-                                                        swapIdx = -1
+                                                        setSwapIdx(-1)
                                                     } else {
                                                         onAppClick(app.packageName)
                                                     }
                                                 },
                                                 onLongClick = {
-                                                    swapIdx = if (swapIdx == i) -1 else i
+                                                    setSwapIdx(if (swapIdx == i) -1 else i)
                                                 }
                                             )
                                         }
@@ -793,24 +892,24 @@ private fun AppsWidget(
                                             Box(
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
-                                                    .offset(x = 8.dp, y = (-8).dp)
-                                                    .size(36.dp)
+                                                    .offset(x = 10.dp, y = (-10).dp)
+                                                    .size(TouchMin)
                                                     .clip(CircleShape)
                                                     .background(Color(0xFFFF3B30))
                                                     .clickable {
-                                                        onSlotLongPress(i)
-                                                        swapIdx = -1
+                                                        onSlotRemove(i)
+                                                        setSwapIdx(-1)
                                                     },
                                                 contentAlignment = Alignment.Center
                                             ) {
-                                                Icon(Icons.Rounded.Close, null, tint = White, modifier = Modifier.size(20.dp))
+                                                Icon(Icons.Rounded.Close, "Убрать из слота", tint = White, modifier = Modifier.size(24.dp))
                                             }
                                         }
                                     } else {
                                         EmptySlot(isDark, contSz, cellW) {
                                             if (swapIdx >= 0) {
                                                 onSwapSlots(swapIdx, i)
-                                                swapIdx = -1
+                                                setSwapIdx(-1)
                                             } else {
                                                 onSlotTap(i)
                                             }
@@ -862,7 +961,8 @@ private fun MediaWidget(
                 Spacer(Modifier.height(10.dp))
                 if (isWide) {
                     Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        val cover = min(h - 40.dp, w * 0.42f)
+                        // 2×2: обложка крупнее — меньше пустоты сверху/снизу (аудит #16)
+                        val cover = min(h - 40.dp, w * (if (shape == WidgetShape.LARGE) 0.46f else 0.42f))
                         MediaCover(artwork, artAlpha, isDark, cover, onExpand)
                         Spacer(Modifier.width(20.dp))
                         Column(Modifier.weight(1f)) {
@@ -888,7 +988,8 @@ private fun MediaWidget(
                     }
                     Spacer(Modifier.height(10.dp))
                     // Высокий: максимально крупные кнопки по ширине колонки (до размера полноэкранного плеера)
-                    val ctrl = if (tall) min(112.dp, w / 3.24f) else min(48.dp, w / 3.24f)
+                    // 1×1: «Пауза» 64 dp, перемотка 52 dp (было 48/39 — меньше нормы касания, аудит #3)
+                    val ctrl = if (tall) min(112.dp, w / 3.24f) else min(64.dp, w / 3.24f)
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         MediaControls(playing, isDark, ctrl, onPlayPause, onNext, onPrev, onWakeBt)
                     }
@@ -952,8 +1053,8 @@ private fun MediaCover(artwork: Bitmap?, alpha: Float, isDark: Boolean, sz: Dp, 
         }
     }
     Box(Modifier.size(sz).then(halo)) {
-        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp))
-            .background(if (isDark) Color(0xFF1C1F3C) else Color(0xFFE9E9F1)).clickable(onClick = onClick),
+        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(RadiusInner))
+            .background(if (isDark) Color(0xFF1C1F3C) else Color(0xFFE9E9F1)).clickable(onClickLabel = "Открыть плеер", onClick = onClick),
             contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.MusicNote, null, tint = if (isDark) Gray40 else LightDivider, modifier = Modifier.size(sz * 0.3f))
             if (artwork != null) {
@@ -965,7 +1066,10 @@ private fun MediaCover(artwork: Bitmap?, alpha: Float, isDark: Boolean, sz: Dp, 
 }
 
 @Composable
-private fun MediaTitles(title: String, artist: String, textCol: Color, textSub: Color, big: Boolean) {
+private fun MediaTitles(rawTitle: String, rawArtist: String, textCol: Color, textSub: Color, big: Boolean) {
+    // Заглушки ViewModel («Воспроизведение»/«Нет медиа») — человеческими словами (аудит 2, #12)
+    val title = mediaTitleText(rawTitle)
+    val artist = mediaArtistText(rawTitle, rawArtist)
     if (LocalLiteMode.current >= 2) {
         Text(title, fontSize = if (big) 24.sp else 17.sp, fontWeight = FontWeight.SemiBold, color = textCol,
             maxLines = if (big) 2 else 1, overflow = TextOverflow.Ellipsis, lineHeight = if (big) 28.sp else 20.sp)
@@ -995,14 +1099,14 @@ private fun MediaProgress(positionMs: () -> Long, durationMs: Long, isDark: Bool
         Row(Modifier.fillMaxWidth()) {
             MediaTimeText(positionMs, textSub)
             Spacer(Modifier.weight(1f))
-            Text(fmtTime(durationMs), fontSize = 11.sp, color = textSub)
+            Text(fmtTime(durationMs), fontSize = 13.sp, color = textSub)
         }
     }
 }
 
 @Composable
 private fun MediaTimeText(positionMs: () -> Long, color: Color) {
-    Text(fmtTime(positionMs()), fontSize = 11.sp, color = color)
+    Text(fmtTime(positionMs()), fontSize = 13.sp, color = color)
 }
 
 private fun fmtTime(ms: Long): String { val s = ms / 1000; return "%d:%02d".format(s / 60, s % 60) }
@@ -1010,10 +1114,10 @@ private fun fmtTime(ms: Long): String { val s = ms / 1000; return "%d:%02d".form
 @Composable
 private fun MediaControls(playing: Boolean, isDark: Boolean, sz: Dp,
                           onPlayPause: () -> Unit, onNext: () -> Unit, onPrev: () -> Unit, onWakeBt: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(sz * 0.3f)) {
-        MediaControlBtn(Icons.Rounded.SkipPrevious, isDark, sz * 0.82f, onPrev)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(maxOf(sz * 0.3f, 8.dp))) {
+        MediaControlBtn(Icons.Rounded.SkipPrevious, "Предыдущий трек", isDark, sz * 0.82f, onPrev)
         PlayPauseBtn(playing, isDark, sz, onPlayPause, onLongClick = onWakeBt)
-        MediaControlBtn(Icons.Rounded.SkipNext, isDark, sz * 0.82f, onNext)
+        MediaControlBtn(Icons.Rounded.SkipNext, "Следующий трек", isDark, sz * 0.82f, onNext)
     }
 }
 
@@ -1023,17 +1127,17 @@ private fun PlayPauseBtn(playing: Boolean, isDark: Boolean, sz: Dp, onClick: () 
     Box(Modifier.size(sz).clip(CircleShape).background(Accent)
         .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.Center) {
-        Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null,
+        Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Пауза" else "Воспроизвести",
             tint = White, modifier = Modifier.size(sz * 0.52f))
     }
 }
 
 @Composable
-private fun MediaControlBtn(icon: ImageVector, isDark: Boolean, sz: Dp, onClick: () -> Unit) {
+private fun MediaControlBtn(icon: ImageVector, desc: String, isDark: Boolean, sz: Dp, onClick: () -> Unit) {
     Box(Modifier.size(sz).clip(CircleShape)
         .background(if (isDark) Color(0x1FFFFFFF) else Color(0x14000000)).clickable { onClick() },
         contentAlignment = Alignment.Center) {
-        Icon(icon, null, tint = if (isDark) White else LightText, modifier = Modifier.size(sz * 0.5f))
+        Icon(icon, desc, tint = if (isDark) White else LightText, modifier = Modifier.size(sz * 0.5f))
     }
 }
 
@@ -1056,7 +1160,13 @@ private fun ClockWidget(isDark: Boolean, shape: WidgetShape, modifier: Modifier)
     var greet by remember { mutableStateOf(greetingStr()) }
     LaunchedEffect(Unit) { while (true) { timeStr = clockStr(); dateStr = longDateStr(); greet = greetingStr(); delay(10_000) } }
 
-    WidgetPanel(modifier, isDark) { w, h ->
+    val greetCol = accentText(isDark)
+    WidgetPanel(modifier, isDark) { _, _ ->
+      // Заголовок, как у остальных карточек (аудит #15); цифры считаются от места под ним
+      Column(Modifier.fillMaxSize()) {
+       WidgetHeader(Icons.Rounded.Schedule, "Часы", isDark)
+       BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+        val w = maxWidth; val h = maxHeight
         val isWide = shape == WidgetShape.WIDE || shape == WidgetShape.LARGE
         val (weekday, date) = dateStr
         if (isWide) {
@@ -1068,7 +1178,7 @@ private fun ClockWidget(isDark: Boolean, shape: WidgetShape, modifier: Modifier)
                 Box(Modifier.width(2.dp).height(h * 0.4f).clip(RoundedCornerShape(1.dp)).background(Accent))
                 Spacer(Modifier.width(16.dp))
                 Column {
-                    Text(greet, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Accent)
+                    Text(greet, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = greetCol)
                     Spacer(Modifier.height(2.dp))
                     Text(weekday, fontSize = 20.sp, fontWeight = FontWeight.Medium, color = textCol)
                     Text(date, fontSize = 16.sp, color = textSub)
@@ -1077,7 +1187,7 @@ private fun ClockWidget(isDark: Boolean, shape: WidgetShape, modifier: Modifier)
         } else {
             Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
                 val tSz = (w.value * 0.3f).coerceAtMost(h.value * 0.36f)
-                Text(greet, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Accent)
+                Text(greet, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = greetCol)
                 Spacer(Modifier.height(4.dp))
                 Text(timeStr, fontSize = tSz.sp, fontWeight = FontWeight.Thin,
                     color = textCol, letterSpacing = (-2).sp, lineHeight = tSz.sp)
@@ -1088,6 +1198,8 @@ private fun ClockWidget(isDark: Boolean, shape: WidgetShape, modifier: Modifier)
                 Text(date, fontSize = 13.sp, color = textSub)
             }
         }
+       }
+      }
     }
 }
 
@@ -1117,7 +1229,7 @@ private fun AppShortcutWidget(
                         fontSize = 16.sp, fontWeight = FontWeight.Medium, color = textCol,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(2.dp))
-                    Text("Нажмите для запуска", fontSize = 11.sp, color = textSub)
+                    Text("Нажмите для запуска", fontSize = 12.sp, color = textSub)
                 }
             }
         } else {
@@ -1143,7 +1255,7 @@ private fun AppIcon(icon: Drawable?, isDark: Boolean, sz: Dp) {
         Box(Modifier.size(sz).clip(RoundedCornerShape(sz * 0.22f))
             .background(if (isDark) Color(0xFF1A1A35) else Color(0xFFE5E5EA)),
             contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Apps, null, tint = if (isDark) Gray40 else LightTextSub,
+            Icon(Icons.Rounded.Apps, null, tint = if (isDark) Gray60 else LightTextSub,
                 modifier = Modifier.size(sz * 0.45f))
         }
     }
@@ -1211,7 +1323,7 @@ private fun CompassCanvas(bearing: Float, sz: Dp, trackCol: Color, labelCol: Col
             if (size.minDimension > 110.dp.toPx()) {
                 listOf("С" to -90.0, "В" to 0.0, "Ю" to 90.0, "З" to 180.0).forEach { (l, deg) ->
                     val rr = r - 24.dp.toPx(); val a = Math.toRadians(deg)
-                    val t = measurer.measure(l, androidx.compose.ui.text.TextStyle(fontSize = 11.sp,
+                    val t = measurer.measure(l, androidx.compose.ui.text.TextStyle(fontSize = 12.sp,
                         color = if (l == "С") Color(0xFFFF453A) else labelCol, fontWeight = FontWeight.SemiBold))
                     drawText(t, topLeft = Offset(c.x + (rr * kotlin.math.cos(a)).toFloat() - t.size.width / 2,
                         c.y + (rr * kotlin.math.sin(a)).toFloat() - t.size.height / 2))
@@ -1234,13 +1346,14 @@ private fun CompassCanvas(bearing: Float, sz: Dp, trackCol: Color, labelCol: Col
 
 @Composable
 private fun NavBtn(icon: ImageVector, label: String, isDark: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.clip(RoundedCornerShape(12.dp))
+    // ≥ 52 dp по высоте (было ~40), аудит #8
+    Row(modifier.heightIn(min = 52.dp).clip(RoundedCornerShape(RadiusInner))
         .background(if (isDark) Color(0xFF1A1D3A) else Color(0xFFE8E8F0))
-        .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 9.dp),
+        .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-        Icon(icon, null, tint = Accent, modifier = Modifier.size(17.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(label, fontSize = 13.sp, color = if (isDark) Gray80 else LightText, maxLines = 1)
+        Icon(icon, null, tint = Accent, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (isDark) Gray80 else LightText, maxLines = 1)
     }
 }
 
@@ -1261,7 +1374,7 @@ private fun SystemWidget(
             if (isWide) {
                 Row(Modifier.fillMaxWidth().weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     val gSz = (h - 30.dp) * 0.85f
-                    RamGauge(ramFrac, ramColor, trackCol, textCol, gSz)
+                    RamGauge(ramFrac, ramColor, trackCol, textCol, gSz, isDark)
                     Spacer(Modifier.width(18.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SysRow(Icons.Rounded.Memory, "Память", String.format("%.1f / %.1f ГБ", ramUsedMb / 1024f, ramTotalMb / 1024f), isDark)
@@ -1271,7 +1384,7 @@ private fun SystemWidget(
                 }
             } else {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    RamGauge(ramFrac, ramColor, trackCol, textCol, min(w * 0.7f, (h - 30.dp) * 0.62f))
+                    RamGauge(ramFrac, ramColor, trackCol, textCol, min(w * 0.7f, (h - 30.dp) * 0.62f), isDark)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     if (cpuTemp > 0) MiniStat("${cpuTemp.roundToInt()}°", "CPU", isDark)
@@ -1283,7 +1396,7 @@ private fun SystemWidget(
 }
 
 @Composable
-private fun RamGauge(frac: Float, color: Color, trackCol: Color, textCol: Color, sz: Dp) {
+private fun RamGauge(frac: Float, color: Color, trackCol: Color, textCol: Color, sz: Dp, isDark: Boolean) {
     Box(Modifier.size(sz), contentAlignment = Alignment.Center) {
         androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
             val stroke = 6.dp.toPx(); val inset = stroke / 2f
@@ -1294,7 +1407,7 @@ private fun RamGauge(frac: Float, color: Color, trackCol: Color, textCol: Color,
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("${(frac * 100).roundToInt()}%", fontSize = (sz.value * 0.22f).sp, fontWeight = FontWeight.Light,
                 color = textCol, lineHeight = (sz.value * 0.22f).sp)
-            Text("RAM", fontSize = 11.sp, color = Gray60, letterSpacing = 1.sp)
+            Text("RAM", fontSize = 12.sp, color = if (isDark) Gray60 else LightTextSub, letterSpacing = 1.sp)
         }
     }
 }
@@ -1303,25 +1416,26 @@ private fun RamGauge(frac: Float, color: Color, trackCol: Color, textCol: Color,
 private fun MiniStat(value: String, label: String, isDark: Boolean, valueColor: Color? = null) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value, fontSize = 18.sp, fontWeight = FontWeight.Light, color = valueColor ?: if (isDark) White else LightText)
-        Text(label, fontSize = 11.sp, color = if (isDark) Gray60 else LightTextSub)
+        Text(label, fontSize = 12.sp, color = if (isDark) Gray60 else LightTextSub)
     }
 }
 
 @Composable
 private fun SysRow(icon: ImageVector, label: String, value: String, isDark: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = if (isDark) Gray40 else LightTextSub, modifier = Modifier.size(13.dp))
+        Icon(icon, null, tint = if (isDark) Gray60 else LightTextSub, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
-        Text(label, fontSize = 11.sp, color = if (isDark) Gray60 else LightTextSub)
+        Text(label, fontSize = 13.sp, color = if (isDark) Gray60 else LightTextSub)
         Spacer(Modifier.width(8.dp))
-        Text(value, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = if (isDark) Gray80 else LightText)
+        Text(value, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (isDark) Gray80 else LightText)
     }
 }
 
 // ── OBD widget ──────────────────────────────────────────────────────────
 @Composable
 private fun ObdWidget(
-    obdState: Obd2State, obdDataProvider: () -> Obd2Data, isDark: Boolean, shape: WidgetShape, modifier: Modifier
+    obdState: Obd2State, obdDataProvider: () -> Obd2Data, isDark: Boolean, shape: WidgetShape, modifier: Modifier,
+    onSetup: () -> Unit = {}
 ) {
     val d = obdDataProvider()
     val textCol = if (isDark) White else LightText
@@ -1333,29 +1447,35 @@ private fun ObdWidget(
         Column(Modifier.fillMaxSize()) {
             WidgetHeader(Icons.Rounded.DirectionsCar, "Двигатель", isDark, trailing = {
                 when {
-                    obdState != Obd2State.CONNECTED -> {}
+                    obdState == Obd2State.CONNECTING -> Chip("Подключение", textSub)
+                    obdState != Obd2State.CONNECTED -> Chip("Нет связи", textSub)
                     d.milOn -> Chip("CHECK ENGINE", red)
                     d.runTimeSecs > 0 -> Chip(String.format("%d:%02d", d.runTimeSecs / 60, d.runTimeSecs % 60), textSub)
                 }
             })
             if (obdState != Obd2State.CONNECTED) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    Text(when (obdState) {
-                        Obd2State.CONNECTING -> "Подключение к OBD…"
+                    WidgetMessage(when (obdState) {
+                        Obd2State.CONNECTING -> "Подключаемся к адаптеру…"
                         Obd2State.ERROR -> "Нет связи с адаптером"
-                        else -> "OBD не подключен"
-                    }, fontSize = 14.sp, color = if (obdState == Obd2State.ERROR) red else textSub, textAlign = TextAlign.Center)
+                        else -> "Адаптер OBD-II не подключён"
+                    }, isDark, if (obdState == Obd2State.CONNECTING) Icons.Rounded.Sync else Icons.Rounded.LinkOff,
+                        onClick = if (obdState == Obd2State.CONNECTING) null else onSetup)
                 }
                 return@Column
             }
             val frac = d.rpm.coerceIn(0, 7000) / 7000f
             val rpmCol = when { d.rpm > 5500 -> red; d.rpm > 4000 -> orange; else -> Accent }
+            // Тревога — не только цветом: «⚠ » перед числом, как у АКБ в «Машине»; в светлой теме тона темнее (аудит #6)
+            fun warn(v: String, c: Color) = Triple("⚠ $v", "", warnText(c, isDark))
             val tiles = buildList {
-                add(Triple(String.format("%.1f", d.voltage), "В, сеть", if (d.voltage in 0.1f..12.2f || d.voltage > 14.8f) red else Accent))
-                add(Triple("${d.coolantTemp}°", "Охлажд.", if (d.coolantTemp > 105) red else textCol))
+                val vWarn = d.voltage in 0.1f..12.2f || d.voltage > 14.8f
+                val v = String.format("%.1f", d.voltage)
+                add(if (vWarn) warn(v, red).copy(second = "Бортсеть, В") else Triple(v, "Бортсеть, В", accentText(isDark)))
+                add(if (d.coolantTemp > 105) warn("${d.coolantTemp}°", red).copy(second = "Двигатель") else Triple("${d.coolantTemp}°", "Двигатель", textCol))
                 add(Triple("${d.engineLoad}%", "Нагрузка", textCol))
                 add(Triple("${d.throttle}%", "Дроссель", textCol))
-                if (d.fuelLevel >= 0) add(Triple("${d.fuelLevel}%", "Топливо", if (d.fuelLevel < 15) orange else textCol))
+                if (d.fuelLevel >= 0) add(if (d.fuelLevel < 15) warn("${d.fuelLevel}%", orange).copy(second = "Топливо") else Triple("${d.fuelLevel}%", "Топливо", textCol))
                 if (d.intakeTemp > -40) add(Triple("${d.intakeTemp}°", "Впуск", textCol))
             }
             val isWide = shape == WidgetShape.WIDE || shape == WidgetShape.LARGE
@@ -1369,8 +1489,8 @@ private fun ObdWidget(
                             Row { row.forEach { (v, l, c) -> ObdTile(v, l, c, textSub, Modifier.weight(1f)) }
                                   if (row.size == 1) Spacer(Modifier.weight(1f)) }
                         }
-                        if (d.dtcCodes.isNotEmpty()) Text(d.dtcCodes.joinToString("  "), fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium, color = red, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (d.dtcCodes.isNotEmpty()) Text("⚠ " + d.dtcCodes.joinToString("  "), fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium, color = warnText(red, isDark), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             } else {
@@ -1409,7 +1529,7 @@ private fun ObdTile(value: String, label: String, valueColor: Color, labelColor:
     Column(modifier) {
         Text(value, fontSize = if (small) 18.sp else 24.sp, fontWeight = FontWeight.Light, color = valueColor,
             lineHeight = if (small) 20.sp else 26.sp)
-        Text(label, fontSize = if (small) 11.sp else 12.sp, color = labelColor)
+        Text(label, fontSize = if (small) 12.sp else 13.sp, color = labelColor)
     }
 }
 
@@ -1418,7 +1538,7 @@ private fun ObdRow(value: String, label: String, isDark: Boolean, valueColor: Co
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(value, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = valueColor)
         Spacer(Modifier.width(6.dp))
-        Text(label, fontSize = 11.sp, color = if (isDark) Gray60 else LightTextSub)
+        Text(label, fontSize = 12.sp, color = if (isDark) Gray60 else LightTextSub)
     }
 }
 
@@ -1426,28 +1546,33 @@ private fun ObdRow(value: String, label: String, isDark: Boolean, valueColor: Co
 private fun ObdVal(value: String, label: String, isDark: Boolean, valueColor: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = valueColor)
-        Text(label, fontSize = 8.sp, color = if (isDark) Gray60 else LightTextSub)
+        Text(label, fontSize = 12.sp, color = if (isDark) Gray60 else LightTextSub)
     }
 }
 
 // ── Thermometer widget ──────────────────────────────────────────────────
 @Composable
 private fun StarlineWidget(
-    state: com.vladislav.carlauncher.data.StarlineState?, isDark: Boolean, shape: WidgetShape, modifier: Modifier
+    state: com.vladislav.carlauncher.data.StarlineState?, isDark: Boolean, shape: WidgetShape, modifier: Modifier,
+    onSetup: () -> Unit = {}
 ) {
     val textCol = if (isDark) White else LightText
     val textSub = if (isDark) Gray60 else LightTextSub
     WidgetPanel(modifier, isDark) { w, h ->
         Column(Modifier.fillMaxSize()) {
             WidgetHeader(Icons.Rounded.Weekend, "Салон", isDark, trailing = {
-                if (state?.ok == true) Chip("StarLine", Accent)
+                when {
+                    state == null -> Chip("Нет StarLine", textSub)
+                    state.ok -> Chip("StarLine", Accent)
+                    else -> Chip("Нет связи", textSub)
+                }
             })
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 when {
-                    state == null -> Text("Настройте StarLine\nв настройках", fontSize = 13.sp, color = textSub,
-                        textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.Center))
-                    !state.ok -> Text(state.error ?: "Нет данных", fontSize = 13.sp, color = textSub,
-                        textAlign = TextAlign.Center, modifier = Modifier.align(Alignment.Center))
+                    state == null -> WidgetMessage("StarLine\nне подключён", isDark, Icons.Rounded.Settings,
+                        Modifier.align(Alignment.Center), onClick = onSetup)
+                    !state.ok -> WidgetMessage(offlineText(state.error), isDark, Icons.Rounded.CloudOff,
+                        Modifier.align(Alignment.Center), onClick = onSetup)
                     else -> {
                         val t = state.cabinTempC
                         val compact = shape == WidgetShape.SQUARE
@@ -1468,9 +1593,203 @@ private fun StarlineWidget(
     }
 }
 
+/**
+ * Виджет «Машина»: рендер Sandero по концевику StarLine (двери и багажник на одном проводе),
+ * плюс салон, двигатель, АКБ. Без охраны/тревоги — магнитола работает, только когда ты в машине.
+ * Статичные картинки, без анимации (PowerVR GE8322); затемнение — ColorFilter, считается один раз.
+ */
+@Composable
+private fun CarWidget(
+    state: com.vladislav.carlauncher.data.StarlineState?, isDark: Boolean, shape: WidgetShape, modifier: Modifier,
+    onSetup: () -> Unit = {}
+) {
+    val textCol = if (isDark) White else LightText
+    val textSub = if (isDark) Gray60 else LightTextSub
+    val ok = state?.ok == true
+    val open = ok && state!!.doorsOpen
+    val compact = shape == WidgetShape.SQUARE
+    // Чуть приглушить машину, чтобы не спорила с цифрами (в тёмной теме сильнее)
+    val dim = remember(isDark) {
+        val k = if (isDark) 0.80f else 0.92f
+        androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(k, k, k, 1f) })
+    }
+    WidgetPanel(modifier, isDark) { _, _ ->
+        Column(Modifier.fillMaxSize()) {
+            // Оповещение — тем же чипом, что «ИГРАЕТ» у музыки
+            WidgetHeader(Icons.Rounded.DirectionsCarFilled, "Машина", isDark, trailing = {
+                when {
+                    !ok -> Chip(if (state == null) "НЕТ STARLINE" else "НЕТ СВЯЗИ", textSub)
+                    open -> Chip(if (compact) "ОТКРЫТО" else "ДВЕРЬ ОТКРЫТА", IconAmber)
+                }
+            })
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                Box(Modifier.align(Alignment.Center).fillMaxWidth(0.8f).fillMaxHeight(0.5f)
+                    .background(androidx.compose.ui.graphics.Brush.radialGradient(
+                        listOf((if (open) IconAmber else Accent).copy(alpha = if (isDark) 0.14f else 0.08f), Color.Transparent))))
+                // Без данных — машина бледная, чтобы не выглядело «всё в порядке» (аудит 2, #25)
+                Image(painterResource(if (open) R.drawable.sandero_open else R.drawable.sandero_front), "Машина",
+                    contentScale = ContentScale.Fit, colorFilter = dim, alpha = if (ok) 1f else 0.35f,
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp))
+            }
+            if (!ok) {
+                Row(Modifier.fillMaxWidth().heightIn(min = TouchMin).clip(RoundedCornerShape(RadiusInner))
+                    .clickable(onClick = onSetup).padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (state == null) "StarLine не подключён" else offlineText(state.error), fontSize = 14.sp, color = textSub,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (!compact) Text("Открыть настройки", fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                        color = accentText(isDark), maxLines = 1)
+                }
+            }
+            if (ok) {
+                val volt = state!!.voltage
+                val voltCol = if (volt != null && volt < 12.0f) IconRed else textCol
+                val lowBatt = volt != null && volt < 12.0f
+                // не только цветом: при низком заряде — значок ⚠ перед цифрой
+                val voltTxt = (if (lowBatt) "⚠ " else "") + (volt?.let { String.format(java.util.Locale("ru"), "%.1f", it) } ?: "—")
+                if (compact) {
+                    // 1×1: салон и АКБ одной строкой
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
+                        Text(state.cabinTempC?.let { "$it°" } ?: "—", fontSize = 22.sp, fontWeight = FontWeight.Light, color = textCol)
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(voltTxt, fontSize = 22.sp, fontWeight = FontWeight.Light, color = voltCol)
+                            Text(" В", fontSize = 12.sp, color = textSub, modifier = Modifier.padding(bottom = 3.dp))
+                        }
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        @Composable fun v(value: String, label: String, col: Color = textCol, unit: String = "") = Column {
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(value, fontSize = 24.sp, fontWeight = FontWeight.Light, color = col, lineHeight = 26.sp)
+                                if (unit.isNotEmpty()) Text(unit, fontSize = 13.sp, color = textSub, modifier = Modifier.padding(bottom = 3.dp))
+                            }
+                            Text(label, fontSize = 12.sp, color = textSub)
+                        }
+                        v(state.cabinTempC?.let { "$it°" } ?: "—", "Салон")
+                        v(state.engineTempC?.let { "$it°" } ?: "—", "Двигатель")
+                        v(voltTxt, "АКБ", voltCol, " В")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Настольная лампа (в Material Icons такой нет): абажур, ножка, основание. */
+private val TableLampIcon: androidx.compose.ui.graphics.vector.ImageVector by lazy {
+    androidx.compose.ui.graphics.vector.ImageVector.Builder(
+        name = "TableLamp", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f
+    ).apply {
+        addPath(
+            pathData = androidx.compose.ui.graphics.vector.PathParser().parsePathString(
+                // абажур (трапеция со скруглением) + ножка + основание
+                "M8.2,3h7.6c0.4,0 0.8,0.3 0.9,0.7l2.6,7.1c0.2,0.5 -0.2,1.2 -0.8,1.2H5.5c-0.6,0 -1,-0.6 -0.8,-1.2l2.6,-7.1C7.4,3.3 7.8,3 8.2,3z" +
+                "M11,13h2v5h-2z" +
+                "M7.5,19h9c0.6,0 1,0.4 1,1s-0.4,1 -1,1h-9c-0.6,0 -1,-0.4 -1,-1S6.9,19 7.5,19z"
+            ).toNodes(),
+            fill = SolidColor(Color.Black)
+        )
+    }.build()
+}
+
+/** Иконка светильника HA по его entity_id (общая для виджета и настроек). */
+internal fun haLightIcon(entityId: String): androidx.compose.ui.graphics.vector.ImageVector = when {
+    entityId == "light.ves_svet" || "group" in entityId -> Icons.Rounded.EmojiObjects   // весь свет
+    "lenta" in entityId || "strip" in entityId -> Icons.Rounded.Fluorescent             // светодиодная лента
+    "lampa" in entityId || "lamp" in entityId -> TableLampIcon                          // прикроватная лампа
+    "svet" in entityId || "ceiling" in entityId -> Icons.Rounded.Light                  // люстра
+    else -> Icons.Rounded.Lightbulb
+}
+
+// ── Home Assistant widget (свет дома) ───────────────────────────────────
+@Composable
+private fun HomeAssistantWidget(
+    state: com.vladislav.carlauncher.data.HaState?, isDark: Boolean, shape: WidgetShape,
+    onToggle: (String) -> Unit, modifier: Modifier,
+    onSetup: () -> Unit = {}
+) {
+    val textSub = if (isDark) Gray60 else LightTextSub
+    WidgetPanel(modifier, isDark, padding = 12.dp) { _, _ ->
+        Column(Modifier.fillMaxSize()) {
+            WidgetHeader(Icons.Rounded.Home, "Дом", isDark, trailing = {
+                if (state != null && !state.ok) Chip("Нет связи", textSub)
+            })
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                when {
+                    state == null -> WidgetMessage("Дом\nне подключён", isDark, Icons.Rounded.Settings,
+                        Modifier.align(Alignment.Center), onClick = onSetup)
+                    state.lights.isEmpty() && state.ok -> WidgetMessage("Свет\nне выбран", isDark,
+                        Icons.Rounded.Settings, Modifier.align(Alignment.Center), onClick = onSetup)
+                    state.lights.isEmpty() -> WidgetMessage(offlineText(state.error), isDark, Icons.Rounded.CloudOff,
+                        Modifier.align(Alignment.Center), onClick = onSetup)
+                    else -> {
+                        val (cols, maxRows) = when (shape) {
+                            WidgetShape.WIDE -> minOf(state.lights.size, 4) to 1
+                            WidgetShape.LARGE -> 3 to 2
+                            WidgetShape.TALL -> 2 to 3
+                            WidgetShape.SQUARE -> 2 to 1
+                        }
+                        val shown = state.lights.take(cols * maxRows)
+                        val rows = shown.chunked(cols)
+                        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rows.forEach { row ->
+                                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    row.forEach { l ->
+                                        HaLightTile(l, isDark, Modifier.weight(1f).fillMaxHeight()) { onToggle(l.entityId) }
+                                    }
+                                    repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HaLightTile(
+    light: com.vladislav.carlauncher.data.HaLight, isDark: Boolean, modifier: Modifier, onClick: () -> Unit
+) {
+    val textCol = if (isDark) White else LightText
+    val textSub = if (isDark) Gray60 else LightTextSub
+    val bg = when {
+        light.on -> IconAmber.copy(alpha = if (isDark) 0.20f else 0.16f)
+        isDark -> Color(0x14FFFFFF)
+        else -> Color(0x0D000000)
+    }
+    val icon = haLightIcon(light.entityId)
+    BoxWithConstraints(
+        modifier
+            .clip(RoundedCornerShape(RadiusInner))
+            .background(bg)
+            .then(if (light.available) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        val compact = maxHeight < 64.dp
+        val tall = maxHeight > 110.dp
+        val alpha = if (light.available) 1f else 0.4f
+        Column(Modifier.fillMaxSize(), verticalArrangement = if (compact) Arrangement.Center else Arrangement.SpaceBetween) {
+            Icon(icon, null, tint = (if (light.on) IconAmber else textSub).copy(alpha = alpha),
+                modifier = Modifier.size(if (compact) 18.dp else if (tall) 32.dp else 24.dp))
+            if (compact) Spacer(Modifier.height(4.dp))
+            Column {
+                Text(light.name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = textCol.copy(alpha = alpha),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!compact) Text(
+                    when { !light.available -> "недоступно"; light.on -> "Вкл"; else -> "Выкл" },
+                    fontSize = 12.sp, color = textSub.copy(alpha = alpha))
+            }
+        }
+    }
+}
+
 @Composable
 private fun ThermometerWidget(
-    thermometers: List<BleThermometer>, isDark: Boolean, shape: WidgetShape, modifier: Modifier
+    thermometers: List<BleThermometer>, isDark: Boolean, shape: WidgetShape, modifier: Modifier,
+    onSetup: () -> Unit = {}
 ) {
     val textSub = if (isDark) Gray60 else LightTextSub
     val divCol = if (isDark) Color(0xFF23264A) else Color(0xFFE2E2EA)
@@ -1479,7 +1798,7 @@ private fun ThermometerWidget(
             WidgetHeader(Icons.Rounded.Thermostat, "Климат", isDark)
             if (thermometers.isEmpty()) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    Text("Нет датчиков.\nДобавьте в настройках.", fontSize = 13.sp, color = textSub, textAlign = TextAlign.Center)
+                    WidgetMessage("Термометры\nне добавлены", isDark, Icons.Rounded.Settings, onClick = onSetup)
                 }
             } else {
                 val isWide = shape == WidgetShape.WIDE || shape == WidgetShape.LARGE
@@ -1509,14 +1828,15 @@ private fun ThermoBlock(t: BleThermometer, isDark: Boolean, modifier: Modifier, 
     val textSub = if (isDark) Gray60 else LightTextSub
     val tempColor = when {
         t.temperature.isNaN() || !t.connected -> textSub
-        t.temperature >= 30 -> Color(0xFFFF9F0A)
-        t.temperature <= 0 -> Color(0xFF64D2FF)
+        // В светлой теме голубой/оранжевый на белом < 2:1 — затемняем (аудит, светлая тема)
+        t.temperature >= 30 -> warnText(Color(0xFFFF9F0A), isDark)
+        t.temperature <= 0 -> warnText(Color(0xFF64D2FF), isDark)
         else -> textCol
     }
     Column(modifier.padding(vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(t.zone, fontSize = 13.sp, color = textSub, modifier = Modifier.weight(1f))
-            if (!t.connected) Chip("нет связи", Color(0xFFFF453A))
+            if (!t.connected) Chip("Нет связи", textSub)
         }
         Row(verticalAlignment = Alignment.Bottom) {
             Text(if (t.temperature.isNaN()) "—" else String.format("%.1f°", t.temperature),
@@ -1531,7 +1851,7 @@ private fun ThermoBlock(t: BleThermometer, isDark: Boolean, modifier: Modifier, 
                 }
                 if (t.battery in 0..20) Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.BatteryAlert, null, tint = Color(0xFFFF453A), modifier = Modifier.size(12.dp))
-                    Text("${t.battery}%", fontSize = 11.sp, color = Color(0xFFFF453A))
+                    Text("${t.battery}%", fontSize = 12.sp, color = warnText(Color(0xFFFF453A), isDark))
                 }
             }
         }

@@ -129,9 +129,9 @@ fun ClockWidget(modifier: Modifier = Modifier) {
                 }
                 Text(
                     text = s.amPm,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Light,
-                    color = Gray40,
+                    color = Gray60,
                     letterSpacing = 1.5.sp
                 )
             }
@@ -144,7 +144,7 @@ fun ClockWidget(modifier: Modifier = Modifier) {
             text = s.dateLine,
             fontSize = 13.sp,
             fontWeight = FontWeight.Light,
-            color = Gray40,
+            color = Gray60,
             letterSpacing = 1.sp
         )
     }

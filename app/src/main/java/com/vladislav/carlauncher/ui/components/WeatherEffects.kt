@@ -62,8 +62,8 @@ private class Trickle {
 @Composable
 private fun RainOverlay(isDark: Boolean, thunder: Boolean, modifier: Modifier = Modifier) {
     val lite = LocalLiteMode.current
-    val nStreak = if (lite >= 1) 26 else 44
-    val nTrickle = if (lite >= 1) 5 else 9
+    val nStreak = if (lite >= 1) 16 else 26
+    val nTrickle = if (lite >= 1) 4 else 6
     val streaks = remember(nStreak) { Array(nStreak) { Streak() } }
     val trickles = remember(nTrickle) { Array(nTrickle) { Trickle() } }
     var tick by remember { mutableLongStateOf(0L) }
@@ -73,7 +73,7 @@ private fun RainOverlay(isDark: Boolean, thunder: Boolean, modifier: Modifier = 
 
     LaunchedEffect(nStreak, thunder) {
         var last = 0L
-        val minStepNs = 32_000_000L
+        val minStepNs = 50_000_000L   // ~20 кадров/с — щадим слабый PowerVR
         while (true) {
             withFrameNanos { now ->
                 if (last == 0L || now - last >= minStepNs) {

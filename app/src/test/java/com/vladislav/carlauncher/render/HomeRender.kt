@@ -55,7 +55,7 @@ class HomeRender {
         app("Браузер", 0xFF4A90E2.toInt()), app("Радио", 0xFFAF52DE.toInt())
     )
 
-    private fun render(name: String, widgets: List<HomeWidgetConfig>, dark: Boolean, lite: Int = 0, wall: Int = 0, starline: com.vladislav.carlauncher.data.StarlineState? = null) {
+    private fun render(name: String, widgets: List<HomeWidgetConfig>, dark: Boolean, lite: Int = 0, wall: Int = 0, starline: com.vladislav.carlauncher.data.StarlineState? = null, ha: com.vladislav.carlauncher.data.HaState? = null) {
         val art = fakeArt()
         rule.setContent {
             androidx.compose.runtime.CompositionLocalProvider(com.vladislav.carlauncher.ui.theme.LocalLiteMode provides lite) {
@@ -78,7 +78,7 @@ class HomeRender {
                                 thermometers = listOf(
                                     BleThermometer("A", "LYWSD03", "Салон", 21.6f, 38, 87, true),
                                     BleThermometer("B", "LYWSD03", "Улица", -7.9f, 81, 64, true)),
-                                starline = starline,
+                                starline = starline, ha = ha,
                                 allApps = apps, onAppClick = {}, onOpenDrawer = {}, onSlotLongPress = {},
                                 onSlotTap = {}, onSwapSlots = { _, _ -> }, onSwipeDown = {}
                             )
@@ -121,7 +121,27 @@ class HomeRender {
     @Test fun starline_large() = render("starline_large", listOf(HomeWidgetConfig(WidgetType.STARLINE, 2, 2), HomeWidgetConfig(WidgetType.APPS, 1, 2), HomeWidgetConfig(WidgetType.SPEED, 1, 2)), true, starline = com.vladislav.carlauncher.data.StarlineState(engineTempC = 59, cabinTempC = 23, voltage = 12.9f, ok = true))
     @Test fun starline_tall() = render("starline_tall", listOf(HomeWidgetConfig(WidgetType.STARLINE, 1, 2), HomeWidgetConfig(WidgetType.MEDIA, 2, 2), HomeWidgetConfig(WidgetType.CLOCK, 1, 2)), true,
         starline = com.vladislav.carlauncher.data.StarlineState(engineTempC = 59, cabinTempC = 23, voltage = 12.9f, ok = true))
+    private val haDemo = com.vladislav.carlauncher.data.HaState(ok = true, lights = listOf(
+        com.vladislav.carlauncher.data.HaLight("light.ves_svet", "Весь свет", true),
+        com.vladislav.carlauncher.data.HaLight("light.kukhnia_svet", "Свет кухня", true),
+        com.vladislav.carlauncher.data.HaLight("light.kukhnia_lenta", "Лента тёплая", false),
+        com.vladislav.carlauncher.data.HaLight("light.spalnia_svet", "Свет комната", false),
+        com.vladislav.carlauncher.data.HaLight("light.spalnia_lampa", "Прикроватная лампа", true)))
+    @Test fun ha_large() = render("ha_large", listOf(HomeWidgetConfig(WidgetType.HOME_ASSISTANT, 2, 2), HomeWidgetConfig(WidgetType.MEDIA, 2, 2)), true, ha = haDemo)
+    @Test fun ha_wide() = render("ha_wide", listOf(HomeWidgetConfig(WidgetType.HOME_ASSISTANT, 2, 1), HomeWidgetConfig(WidgetType.SPEED, 1, 1), HomeWidgetConfig(WidgetType.APPS, 1, 2), HomeWidgetConfig(WidgetType.CLOCK, 2, 1)), true, ha = haDemo)
+    @Test fun ha_tall() = render("ha_tall", listOf(HomeWidgetConfig(WidgetType.HOME_ASSISTANT, 1, 2), HomeWidgetConfig(WidgetType.MEDIA, 2, 2), HomeWidgetConfig(WidgetType.APPS, 1, 2)), true, ha = haDemo)
+    @Test fun ha_light_theme() = render("ha_light_theme", listOf(HomeWidgetConfig(WidgetType.HOME_ASSISTANT, 2, 2), HomeWidgetConfig(WidgetType.WEATHER, 1, 2), HomeWidgetConfig(WidgetType.CLOCK, 1, 2)), false, ha = haDemo)
+    @Test fun ha_small() = render("ha_small", listOf(HomeWidgetConfig(WidgetType.HOME_ASSISTANT, 1, 1), HomeWidgetConfig(WidgetType.SPEED, 1, 1), HomeWidgetConfig(WidgetType.MEDIA, 2, 2), HomeWidgetConfig(WidgetType.CLOCK, 1, 1), HomeWidgetConfig(WidgetType.WEATHER, 1, 1)), true, ha = haDemo)
+    @Test fun ha_offline() = render("ha_offline", listOf(HomeWidgetConfig(WidgetType.HOME_ASSISTANT, 1, 1), HomeWidgetConfig(WidgetType.SPEED, 1, 1), HomeWidgetConfig(WidgetType.MEDIA, 2, 2)), true,
+        ha = com.vladislav.carlauncher.data.HaState(ok = false, error = "Нет связи с домом"))
     @Test fun apps_big() = render("apps_big_2x2", listOf(HomeWidgetConfig(WidgetType.APPS, 2, 2), HomeWidgetConfig(WidgetType.APPS, 2, 1), HomeWidgetConfig(WidgetType.APPS, 1, 1)), true)
+    private val slCar = com.vladislav.carlauncher.data.StarlineState(engineTempC = 86, cabinTempC = 21, voltage = 14.1f, ok = true)
+    @Test fun car_large() = render("car_large", listOf(HomeWidgetConfig(WidgetType.CAR, 2, 2), HomeWidgetConfig(WidgetType.MEDIA, 2, 2)), true, starline = slCar)
+    @Test fun car_large_open() = render("car_large_open", listOf(HomeWidgetConfig(WidgetType.CAR, 2, 2), HomeWidgetConfig(WidgetType.MEDIA, 2, 2)), true, starline = slCar.copy(doorsOpen = true))
+    @Test fun car_wide() = render("car_wide", listOf(HomeWidgetConfig(WidgetType.CAR, 2, 1), HomeWidgetConfig(WidgetType.SPEED, 1, 1), HomeWidgetConfig(WidgetType.APPS, 1, 2), HomeWidgetConfig(WidgetType.CLOCK, 2, 1)), true, starline = slCar)
+    @Test fun car_tall() = render("car_tall", listOf(HomeWidgetConfig(WidgetType.CAR, 1, 2), HomeWidgetConfig(WidgetType.MEDIA, 2, 2), HomeWidgetConfig(WidgetType.CLOCK, 1, 2)), true, starline = slCar)
+    @Test fun car_small() = render("car_small", listOf(HomeWidgetConfig(WidgetType.CAR, 1, 1), HomeWidgetConfig(WidgetType.SPEED, 1, 1), HomeWidgetConfig(WidgetType.MEDIA, 2, 2)), true, starline = slCar)
+    @Test fun car_light() = render("car_light", listOf(HomeWidgetConfig(WidgetType.CAR, 2, 2), HomeWidgetConfig(WidgetType.WEATHER, 1, 2), HomeWidgetConfig(WidgetType.CLOCK, 1, 2)), false, starline = slCar.copy(doorsOpen = true))
     @Test fun home2_light() = render("home2_light", set2, false)
     @Test fun home3_light() = render("home3_light", set3, false)
     @Test fun wall_city() = render("wall_1_city", set3, true, wall = 1)

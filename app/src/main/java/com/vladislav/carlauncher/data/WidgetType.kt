@@ -3,20 +3,22 @@ package com.vladislav.carlauncher.data
 import androidx.compose.material.icons.rounded.*
 
 enum class WidgetType {
-    SPEED, WEATHER, APPS, MEDIA, CLOCK, APP, NAV, SYSTEM, OBD, THERMOMETER, STARLINE;
+    SPEED, WEATHER, APPS, MEDIA, CLOCK, APP, NAV, SYSTEM, OBD, THERMOMETER, STARLINE, HOME_ASSISTANT, CAR;
 
     fun label(): String = when (this) {
-        SPEED   -> "Спидометр"
+        SPEED   -> "Скорость"
         WEATHER -> "Погода"
         APPS    -> "Приложения"
-        MEDIA   -> "Медиаплеер"
+        MEDIA   -> "Музыка"
         CLOCK   -> "Часы"
         APP     -> "Приложение"
         NAV     -> "Навигация"
         SYSTEM  -> "Система"
-        OBD     -> "OBD-II"
-        THERMOMETER -> "Термометр"
+        OBD     -> "Двигатель"
+        THERMOMETER -> "Климат"
         STARLINE -> "Салон"
+        HOME_ASSISTANT -> "Дом"
+        CAR -> "Машина"
     }
 
     /** Иконка для настроек/превью */
@@ -32,20 +34,24 @@ enum class WidgetType {
         OBD -> androidx.compose.material.icons.Icons.Rounded.DirectionsCar
         THERMOMETER -> androidx.compose.material.icons.Icons.Rounded.Thermostat
         STARLINE -> androidx.compose.material.icons.Icons.Rounded.Weekend
+        HOME_ASSISTANT -> androidx.compose.material.icons.Icons.Rounded.Home
+        CAR -> androidx.compose.material.icons.Icons.Rounded.DirectionsCarFilled
     }
 
     fun description(): String = when (this) {
-        SPEED   -> "Скорость OBD2 / GPS"
+        SPEED   -> "С адаптера OBD-II или по GPS"
         WEATHER -> "Температура и условия"
         APPS    -> "Избранные приложения"
         MEDIA   -> "Текущий трек и обложка"
         CLOCK   -> "Большие часы"
         APP     -> "Быстрый запуск приложения"
         NAV     -> "Компас и карты"
-        SYSTEM  -> "Батарея, RAM, температура"
-        OBD     -> "RPM, напряжение, температура ДВС"
-        THERMOMETER -> "BLE термометр Xiaomi"
+        SYSTEM  -> "Память, процессор, температура"
+        OBD     -> "Обороты, напряжение, температура (OBD-II)"
+        THERMOMETER -> "Bluetooth-термометры Xiaomi"
         STARLINE -> "Температура салона (StarLine)"
+        HOME_ASSISTANT -> "Свет дома (Home Assistant)"
+        CAR -> "Двери, салон, двигатель, АКБ (StarLine)"
     }
 }
 

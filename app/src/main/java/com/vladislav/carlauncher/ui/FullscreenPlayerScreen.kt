@@ -50,7 +50,8 @@ fun FullscreenPlayerScreen(
 ) {
     val bg = if (isDark) Color(0xFF060810) else Color(0xFFF0F1F6)
     val textCol = if (isDark) White else LightText
-    val textSub = if (isDark) Gray60 else LightTextSub
+    // Фон окрашен обложкой — фиксированный серый давал 3.9–4.5:1; белый 72% читается на любом оттенке (аудит #14)
+    val textSub = if (isDark) OnTintSub else Color(0xFF3F3F5A)   // светлая: на розоватом фоне LightTextSub давал ~3:1
     val albumBg = if (isDark) Color(0xFF12122A) else Color(0xFFECECF5)
     val controlBg = if (isDark) Color(0x1FFFFFFF) else Color(0x14000000)
 
@@ -105,7 +106,7 @@ fun FullscreenPlayerScreen(
                 .align(Alignment.TopStart),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = textCol, modifier = Modifier.size(34.dp))
+            Icon(Icons.Rounded.KeyboardArrowDown, "Свернуть плеер", tint = textCol, modifier = Modifier.size(34.dp))
         }
         Row(Modifier.align(Alignment.TopStart).padding(start = 86.dp, top = 32.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -172,7 +173,7 @@ fun FullscreenPlayerScreen(
                 verticalArrangement = Arrangement.Center
             ) {
                 // Title
-                Crossfade(targetState = title, animationSpec = tween(200), label = "fsTitle") { t ->
+                Crossfade(targetState = mediaTitleText(title), animationSpec = tween(200), label = "fsTitle") { t ->
                     Text(
                         t, fontSize = 28.sp, fontWeight = FontWeight.Bold,
                         color = textCol, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -181,7 +182,7 @@ fun FullscreenPlayerScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 // Artist
-                Crossfade(targetState = artist, animationSpec = tween(200), label = "fsArtist") { a ->
+                Crossfade(targetState = mediaArtistText(title, artist), animationSpec = tween(200), label = "fsArtist") { a ->
                     Text(
                         a, fontSize = 19.sp, color = textSub,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -221,7 +222,7 @@ fun FullscreenPlayerScreen(
                     horizontalArrangement = Arrangement.spacedBy(40.dp)
                 ) {
                     // Prev
-                    FsControlBtn(Icons.Rounded.SkipPrevious, 88.dp, controlBg, textCol) { onSkipPrev() }
+                    FsControlBtn(Icons.Rounded.SkipPrevious, "Предыдущий трек", 88.dp, controlBg, textCol) { onSkipPrev() }
                     // Play/Pause (bigger)
                     val playBg = if (playing) Accent else controlBg
                     val playTint = if (playing) White else textCol
@@ -238,12 +239,12 @@ fun FullscreenPlayerScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null,
+                            if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Пауза" else "Воспроизвести",
                             tint = playTint, modifier = Modifier.size(60.dp)
                         )
                     }
                     // Next
-                    FsControlBtn(Icons.Rounded.SkipNext, 88.dp, controlBg, textCol) { onSkipNext() }
+                    FsControlBtn(Icons.Rounded.SkipNext, "Следующий трек", 88.dp, controlBg, textCol) { onSkipNext() }
                 }
             }
         }
@@ -253,6 +254,7 @@ fun FullscreenPlayerScreen(
 @Composable
 private fun FsControlBtn(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    desc: String,
     size: androidx.compose.ui.unit.Dp,
     bg: Color,
     tint: Color,
@@ -262,7 +264,7 @@ private fun FsControlBtn(
         Modifier.size(size).clip(CircleShape).background(bg).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, null, tint = tint, modifier = Modifier.size(size * 0.55f))
+        Icon(icon, desc, tint = tint, modifier = Modifier.size(size * 0.55f))
     }
 }
 
